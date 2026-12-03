@@ -10,6 +10,11 @@
 #include "sensors/PressureSensor.h"
 #include "sensors/TemperatureSensor.h"
 
+namespace
+{
+constexpr unsigned long TEMPERATURE_REQUEST_LIFETIME_MS = 5000;
+}
+
 SensorSessionCoordinator::SensorSessionCoordinator(
     TemperatureSensor& temperatureSensor, PressureSensor& pressureSensor,
     MeasurementButton& button, MeasurementSession& session,
@@ -104,9 +109,60 @@ void SensorSessionCoordinator::queueTemperatureIfEligible(
 
 void SensorSessionCoordinator::updateMeasurements(bool sequenceReady)
 {
-    const bool newMeasurement = _temperatureSensor.update();
+    handleTemperatureRequest(sequenceReady);
+    const bool wasConverting = _temperatureSensor.isConversionInProgress();
+    const bool newMeasurement = _temperatureSensor.update(
+        !_temperatureRequestId.isEmpty() && !_requestConversionStarted
+    );
     updateSensorInitialization();
-    queueTemperatureIfEligible(sequenceReady, newMeasurement);
+    if (!_temperatureSensor.isOnDemandConversion()) {
+        queueTemperatureIfEligible(sequenceReady, newMeasurement);
+        return;
+    }
+    const bool converting = _temperatureSensor.isConversionInProgress();
+    if (!wasConverting && converting) _requestConversionStarted = true;
+    if (wasConverting && !converting && _requestConversionStarted) {
+        if (newMeasurement) {
+            _transport.sendRequestedTemperature(
+                _temperatureRequestId, _temperatureSensor.getBeerTemperature(),
+                _temperatureSensor.getAmbientTemperature()
+            );
+        } else {
+            _serverClient.sendTemperatureRequestError(_temperatureRequestId, "TEMPERATURE_READ_FAILED");
+        }
+        _temperatureRequestId = "";
+        _requestConversionStarted = false;
+    }
+}
+
+void SensorSessionCoordinator::handleTemperatureRequest(bool sequenceReady)
+{
+    if (!_temperatureRequestId.isEmpty()) {
+        const bool connected = _serverClient.isConnected() && _serverClient.isRegistered();
+        const bool active = _session.isRunning() && !_serverClient.finishedBeerId().isEmpty();
+        const bool expired = millis() - _temperatureRequestedAtMs >= TEMPERATURE_REQUEST_LIFETIME_MS;
+        if (!connected || !active || expired) {
+            if (connected) {
+                _serverClient.sendTemperatureRequestError(
+                    _temperatureRequestId, active ? "MEASUREMENT_UNAVAILABLE" : "MONITORING_INACTIVE"
+                );
+            }
+            _temperatureRequestId = "";
+            _requestConversionStarted = false;
+        }
+    }
+    String requestId;
+    if (!_serverClient.takeTemperatureRequest(requestId)) return;
+    if (!_session.isRunning() || _serverClient.finishedBeerId().isEmpty()) {
+        _serverClient.sendTemperatureRequestError(requestId, "MONITORING_INACTIVE");
+    } else if (!sequenceReady) {
+        _serverClient.sendTemperatureRequestError(requestId, "MEASUREMENT_UNAVAILABLE");
+    } else if (!_temperatureRequestId.isEmpty()) {
+        _serverClient.sendTemperatureRequestError(requestId, "SENSOR_BUSY");
+    } else {
+        _temperatureRequestId = requestId;
+        _temperatureRequestedAtMs = millis();
+    }
 }
 
 void SensorSessionCoordinator::updateInput()
@@ -143,6 +199,7 @@ void SensorSessionCoordinator::handleRegistrationEstablished()
 
     const MeasurementState current = _session.getState();
     if (publishMeasurementState(current, true)) {
+        _serverClient.sendTemperatureRequestSupport();
         Serial.print("Measurement runtime state resynchronized after registration: ");
         switch (current) {
             case MeasurementState::IDLE: Serial.println("IDLE"); break;
@@ -207,6 +264,11 @@ void SensorSessionCoordinator::resetSessionRuntime(bool clearAssignment)
     _temperaturePolicy.resetRuntimeState();
     _pressureSensor.onSessionStopped();
     _temperatureSensor.cancelImmediateMeasurementRequest();
+    if (!_temperatureRequestId.isEmpty()) {
+        _serverClient.sendTemperatureRequestError(_temperatureRequestId, "MONITORING_INACTIVE");
+        _temperatureRequestId = "";
+        _requestConversionStarted = false;
+    }
     _initialMeasurementPending = false;
     if (clearAssignment) _serverClient.clearFinishedBeerContext();
     _lastState = MeasurementState::IDLE;

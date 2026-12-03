@@ -3,8 +3,10 @@
 #include <stdint.h>
 
 class MeasurementOutbox;
+class MeasurementSequenceSource;
 class PressureSensor;
 class ServerClient;
+class String;
 
 class MeasurementTransport
 {
@@ -12,7 +14,8 @@ public:
     MeasurementTransport(
         ServerClient& serverClient,
         MeasurementOutbox& outbox,
-        PressureSensor& pressureSensor
+        PressureSensor& pressureSensor,
+        MeasurementSequenceSource& sequenceSource
     );
 
     void update(bool sequenceReady);
@@ -24,6 +27,7 @@ public:
         uint32_t measuredAtMs
     );
     bool lastTemperatureIsEquivalent(float beer, float ambient) const;
+    void sendRequestedTemperature(const String& requestId, float beer, float ambient);
     void resetRuntimeState();
 
 private:
@@ -33,4 +37,5 @@ private:
     ServerClient& _serverClient;
     MeasurementOutbox& _outbox;
     PressureSensor& _pressureSensor;
+    MeasurementSequenceSource& _sequenceSource;
 };

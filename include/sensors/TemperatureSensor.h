@@ -16,7 +16,8 @@ public:
     );
 
     void begin();
-    bool update();
+    bool update(bool onDemandRequested = false);
+    bool isOnDemandConversion() const { return _conversionOnDemand; }
     void requestImmediateMeasurement();
     void cancelImmediateMeasurementRequest();
 
@@ -77,6 +78,8 @@ private:
     bool _measurementAttempted = false;
     bool _lastMeasurementValid = false;
     bool _conversionInProgress = false;
+    bool _conversionOnDemand = false;
+    bool _discardConversion = false;
     bool _immediateMeasurementRequested = false;
 
     unsigned long _lastMeasurementMs = 0;

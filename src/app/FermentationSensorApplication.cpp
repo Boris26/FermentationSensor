@@ -36,7 +36,8 @@ FermentationSensorApplication::FermentationSensorApplication() :
         _networkManager, _gatewayEndpointStore, _gatewayDiscovery,
         _serverClient, _temperaturePolicy
     ),
-    _measurementTransport(_serverClient, _measurementOutbox, _pressureSensor),
+    _measurementTransport(_serverClient, _measurementOutbox, _pressureSensor,
+                          _measurementSequenceAllocator),
     _statusController(
         _statusLed, _sessionLed, _errorLed, _networkManager, _serverClient
     ),
