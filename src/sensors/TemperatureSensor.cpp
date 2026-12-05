@@ -1,6 +1,12 @@
 #include "sensors/TemperatureSensor.h"
-
+#include <math.h>
 #include "config/Config.h"
+
+namespace
+{
+constexpr unsigned long MAX_CONVERSION_TIME_MS = 750;
+constexpr unsigned long AUTOMATIC_CONVERSION_GUARD_MS = MAX_CONVERSION_TIME_MS + 50;
+}
 
 TemperatureSensor::TemperatureSensor(
     uint8_t pin,
@@ -195,27 +201,28 @@ void TemperatureSensor::begin()
     _immediateMeasurementRequested = true;
 }
 
-bool TemperatureSensor::update()
+bool TemperatureSensor::update(bool onDemandRequested)
 {
     const unsigned long now =
         millis();
 
     if (!_conversionInProgress) {
-        if (
-            !_immediateMeasurementRequested &&
-            now - _lastMeasurementMs <
-            TEMPERATURE_INTERVAL_MS
-        ) {
+        const unsigned long elapsedMs = now - _lastMeasurementMs;
+        const bool automaticDue = _immediateMeasurementRequested || elapsedMs >= TEMPERATURE_INTERVAL_MS;
+        // Allow for OneWire setup and loop time before the next automatic conversion.
+        if (!automaticDue && (!onDemandRequested ||
+                TEMPERATURE_INTERVAL_MS - elapsedMs < AUTOMATIC_CONVERSION_GUARD_MS)) {
             return false;
         }
 
-        _lastMeasurementMs = now;
-        _conversionStartedMs = now;
+        _conversionOnDemand = !automaticDue;
+        if (automaticDue) _lastMeasurementMs = now;
         _conversionTimeMs = getConversionTimeMs();
         _conversionInProgress = true;
         _immediateMeasurementRequested = false;
 
         _sensors.requestTemperatures();
+        _conversionStartedMs = millis();
 
         return false;
     }
@@ -228,7 +235,10 @@ bool TemperatureSensor::update()
     }
 
     _conversionInProgress = false;
-
+    if (_discardConversion) {
+        _discardConversion = false;
+        return false;
+    }
 
     const int sensorCount =
         _sensors.getDeviceCount();
@@ -239,8 +249,6 @@ bool TemperatureSensor::update()
 
     bool beerMeasurementReceived =
         false;
-
-    _measurementAttempted = true;
 
 
     for (int i = 0; i < sensorCount; ++i) {
@@ -257,7 +265,7 @@ bool TemperatureSensor::update()
 
 
         if (isAmbientSensor(address)) {
-            if (temperature == DEVICE_DISCONNECTED_C) {
+            if (temperature == DEVICE_DISCONNECTED_C || !isfinite(temperature)) {
                 Serial.println(
                     "Ambient temperature sensor returned an invalid value."
                 );
@@ -272,7 +280,7 @@ bool TemperatureSensor::update()
                 true;
         }
         else if (isBeerSensor(address)) {
-            if (temperature == DEVICE_DISCONNECTED_C) {
+            if (temperature == DEVICE_DISCONNECTED_C || !isfinite(temperature)) {
                 Serial.println(
                     "Beer temperature sensor returned an invalid value."
                 );
@@ -294,25 +302,27 @@ bool TemperatureSensor::update()
     }
 
 
-    _lastMeasurementValid =
-        ambientMeasurementReceived &&
-        beerMeasurementReceived;
+    const bool valid = ambientMeasurementReceived && beerMeasurementReceived;
+    if (!_conversionOnDemand) {
+        _measurementAttempted = true;
+        _lastMeasurementValid = valid;
+    }
 
-    return _lastMeasurementValid;
+    return valid;
 }
 
 void TemperatureSensor::requestImmediateMeasurement()
 {
     // A conversion which started before the session transition must not
     // provide its cached result as the session's initial measurement.
-    _conversionInProgress = false;
+    _discardConversion = _conversionInProgress;
     _immediateMeasurementRequested = true;
 }
 
 void TemperatureSensor::cancelImmediateMeasurementRequest()
 {
     _immediateMeasurementRequested = false;
-    _conversionInProgress = false;
+    _discardConversion = _conversionInProgress;
 }
 
 
@@ -349,7 +359,7 @@ unsigned long TemperatureSensor::getConversionTimeMs()
             return 375;
 
         default:
-            return 750;
+            return MAX_CONVERSION_TIME_MS;
     }
 }
 

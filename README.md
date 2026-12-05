@@ -42,7 +42,25 @@ Zwei DS18B20 werden asynchron ausgelesen und anhand ihrer persistenten IDs den R
 
 Die Firmware nutzt den nativen ESP32-Stack aus `<WiFi.h>`. `NetworkManager` verbindet genau eine gespeicherte SSID, protokolliert Statuswechsel und versucht Verbindungen mit begrenzter Wiederholrate erneut. Nach einer Verbindung werden SSID, BSSID, Kanal, RSSI, IP, Gateway und DNS ausgegeben. Es gibt keine Scan-, Multi-SSID- oder Roaming-Sonderlogik.
 
-Ohne gespeicherte Zugangsdaten startet `FERM-01-Setup` als SoftAP mit dem bestehenden HTTP-Setup-Portal. Gateway-Erkennung bleibt DNS-SD über Multicast-UDP. Das bestehende WebSocket-Protokoll (`REGISTER_SENSOR`, ACKs, Runtime State, Measurements und Bubble Activity) bleibt unverändert und verwendet `ArduinoHttpClient` mit dem ESP32-`WiFiClient`.
+Ohne gespeicherte Zugangsdaten startet `FERM-01-Setup` als SoftAP mit dem bestehenden HTTP-Setup-Portal. Die Gateway-Erkennung verwendet DNS-SD über Multicast-UDP. Das WebSocket-Protokoll läuft über `ArduinoHttpClient` mit dem ESP32-`WiFiClient`.
+
+### Temperaturmessung auf Anforderung
+
+Nach Registrierung und Veröffentlichung des Laufzeitstatus sendet die Firmware
+`TEMPERATURE_REQUEST_SUPPORTED`. Während `RUNNING` kann das Gateway für den zugeordneten Sud
+`REQUEST_TEMPERATURE_MEASUREMENT` mit `beerId` und `requestId` senden.
+
+Die Firmware startet nach dem Auftrag eine frische asynchrone DS18B20-Konvertierung auf demselben
+Bus wie die Automatik. Laufende automatische Konvertierungen dürfen fertig werden, und unmittelbar
+fällige automatische Konvertierungen haben Vorrang. Die Sondermessung verwendet den gemeinsamen
+Sequenzzähler, ihren eigenen Auftrag und den aktuellen Socket. Bei Erfolg liefert
+`TEMPERATURE_MEASUREMENT` zusätzlich die `requestId`, bei Fehler
+`TEMPERATURE_MEASUREMENT_FAILED` einen Fehlercode. Beim Trennen des Sockets, beim Stoppen der
+Session oder nach fünf Sekunden verwirft die Firmware den offenen Auftrag. Druckmessung,
+Blasenerkennung und der Zeitplan der Automatik laufen parallel zur Wartezeit der Konvertierung.
+Die Firmware reicht die Antwort als vollständigen WebSocket-Frame mit einem nicht blockierenden
+TCP-Schreibvorgang ein. Kann der Socket den Frame wegen Rückstau nicht aufnehmen, beendet der
+Gateway-Timeout den Auftrag.
 
 ## Persistenz
 

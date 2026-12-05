@@ -1,5 +1,8 @@
 #include "network/ServerClient.h"
 #include "session/MeasurementSession.h"
+#include <errno.h>
+#include <lwip/sockets.h>
+#include <string.h>
 
 namespace
 {
@@ -12,6 +15,48 @@ unsigned long reconnectDelay(uint8_t failures)
     if (index >= count) index = count - 1;
     return RECONNECT_BACKOFF_MS[index];
 }
+
+bool isCanonicalRequestId(const String& requestId)
+{
+    if (requestId.length() != 36) return false;
+    for (size_t i = 0; i < requestId.length(); ++i) {
+        const char character = requestId[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (character != '-') return false;
+        } else if (!(character >= '0' && character <= '9') &&
+                   !(character >= 'a' && character <= 'f')) {
+            return false;
+        }
+    }
+    return true;
+}
+}
+
+size_t ServerClient::GatewayWiFiClient::write(uint8_t value)
+{
+    return write(&value, 1);
+}
+
+size_t ServerClient::GatewayWiFiClient::write(const uint8_t* data, size_t size)
+{
+    if (_frame == nullptr) return WiFiClient::write(data, size);
+    if (size > _frameCapacity - _frameSize) return 0;
+    memcpy(_frame + _frameSize, data, size);
+    _frameSize += size;
+    return size;
+}
+
+void ServerClient::GatewayWiFiClient::beginFrame(uint8_t* frame, size_t capacity)
+{
+    _frame = frame;
+    _frameCapacity = capacity;
+    _frameSize = 0;
+}
+
+size_t ServerClient::GatewayWiFiClient::endFrame()
+{
+    _frame = nullptr;
+    return _frameSize;
 }
 
 ServerClient::ServerClient(
@@ -202,6 +247,33 @@ bool ServerClient::sendAssignMeasurementAck(const String& beerId)
         String("{\"type\":\"ASSIGN_MEASUREMENT_ACK\",\"beerId\":\"") +
             beerId + "\"}",
         "measurement assignment ACK"
+    );
+}
+
+bool ServerClient::takeTemperatureRequest(String& requestId)
+{
+    if (_pendingTemperatureRequest.isEmpty()) return false;
+    requestId = _pendingTemperatureRequest;
+    _pendingTemperatureRequest = "";
+    return true;
+}
+
+bool ServerClient::sendTemperatureRequestSupport()
+{
+    return sendTextMessage(
+        String("{\"type\":\"TEMPERATURE_REQUEST_SUPPORTED\",\"deviceId\":\"") +
+            _deviceIdentity.getDeviceId() + "\"}",
+        "temperature request support", true
+    );
+}
+
+bool ServerClient::sendTemperatureRequestError(const String& requestId, const char* error)
+{
+    return sendTextMessage(
+        String("{\"type\":\"TEMPERATURE_MEASUREMENT_FAILED\",\"deviceId\":\"") +
+            _deviceIdentity.getDeviceId() + "\",\"requestId\":\"" + requestId +
+            "\",\"error\":\"" + error + "\"}",
+        "temperature request error", true
     );
 }
 
@@ -407,6 +479,8 @@ void ServerClient::disconnect(const char* reason)
 
     _registered = false;
     _registrationEstablished = false;
+    _pendingTemperatureRequest = "";
+    _lastTemperatureRequest = "";
 
 
     if (_webSocketClient != nullptr) {
@@ -474,7 +548,8 @@ void ServerClient::sendRegistration()
 
 bool ServerClient::sendTextMessage(
     const String& message,
-    const char* description
+    const char* description,
+    bool nonBlocking
 )
 {
     if (
@@ -531,9 +606,8 @@ bool ServerClient::sendTextMessage(
         return false;
     }
 
-    const int endResult =
-        _webSocketClient->endMessage();
-
+    if (nonBlocking && !endMessageNonBlocking()) return false;
+    const int endResult = nonBlocking ? 0 : _webSocketClient->endMessage();
     if (endResult != 0) {
         Serial.print("ServerClient: failed to end ");
         Serial.print(description);
@@ -549,6 +623,30 @@ bool ServerClient::sendTextMessage(
     Serial.print(" ms] WS_TX type="); Serial.print(description);
     Serial.print(" bytes="); Serial.println(message.length());
     return true;
+}
+
+bool ServerClient::endMessageNonBlocking()
+{
+    // Let ArduinoHttpClient add the WebSocket header and mask. Enqueue the
+    // complete frame in one call without WiFiClient's socket write retries.
+    uint8_t frame[MAX_WEBSOCKET_MESSAGE_SIZE + 14];
+    _wifiClient.beginFrame(frame, sizeof(frame));
+    const int result = _webSocketClient->endMessage();
+    const size_t size = _wifiClient.endFrame();
+    if (result != 0) {
+        disconnect("could not assemble WebSocket frame");
+        return false;
+    }
+
+    const int written = send(_wifiClient.fd(), frame, size, MSG_DONTWAIT);
+    if (written == static_cast<int>(size)) return true;
+    if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        Serial.println("ServerClient: socket could not accept temperature request frame.");
+        return false;
+    }
+    // A partially written frame cannot be followed by regular socket traffic.
+    disconnect("incomplete non-blocking WebSocket frame");
+    return false;
 }
 
 
@@ -712,6 +810,21 @@ void ServerClient::handleMessage(
         return;
     }
 
+    if (type == "REQUEST_TEMPERATURE_MEASUREMENT") {
+        String requestId;
+        if (!_registered || !parseStringField(message, "requestId", requestId) ||
+            !isCanonicalRequestId(requestId) || requestId == _lastTemperatureRequest) return;
+        String beerId;
+        if (!parseStringField(message, "beerId", beerId) || beerId != _finishedBeerId) {
+            sendTemperatureRequestError(requestId, "MONITORING_INACTIVE");
+        } else if (!_pendingTemperatureRequest.isEmpty()) {
+            sendTemperatureRequestError(requestId, "SENSOR_BUSY");
+        } else {
+            _lastTemperatureRequest = requestId;
+            _pendingTemperatureRequest = requestId;
+        }
+        return;
+    }
 
     Serial.print(
         "ServerClient: unknown message type: "
@@ -863,7 +976,8 @@ bool ServerClient::parseMessageType(
 
 bool ServerClient::sendMeasurement(
     const OutboxEntry& measurement,
-    uint32_t nowMs
+    uint32_t nowMs,
+    const String& requestId
 )
 {
     if (!_connected || !_registered || _webSocketClient == nullptr) {
@@ -887,6 +1001,11 @@ bool ServerClient::sendMeasurement(
         }
         message += ",\"measurementAgeSeconds\":";
         message += String(measurement.ageSeconds(nowMs));
+        if (!requestId.isEmpty()) {
+            message += ",\"requestId\":\"";
+            message += requestId;
+            message += "\"";
+        }
     } else {
         message += "{\"type\":\"BUBBLE_ACTIVITY\",\"deviceId\":\"";
         message += _deviceIdentity.getDeviceId();
@@ -905,7 +1024,7 @@ bool ServerClient::sendMeasurement(
         message += String(measurement.ageSeconds(nowMs));
     }
     message += "}";
-    return sendTextMessage(message, "measurement");
+    return sendTextMessage(message, "measurement", !requestId.isEmpty());
 }
 
 bool ServerClient::sendMeasurementState(MeasurementState state)

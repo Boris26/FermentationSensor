@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Arduino.h>
 #include "session/MeasurementSession.h"
 
 class MeasurementButton;
@@ -37,6 +38,7 @@ private:
     void handleStopMeasurementRequests();
     void handleMeasurementAssignments();
     void handleRegistrationEstablished();
+    void handleTemperatureRequest(bool sequenceReady);
     bool publishMeasurementState(MeasurementState state, bool force = false);
     void resetSessionRuntime(bool clearAssignment);
 
@@ -54,6 +56,9 @@ private:
     bool _sensorsReady = false;
     bool _sessionInitialized = false;
     bool _initialMeasurementPending = false;
+    String _temperatureRequestId;
+    bool _requestConversionStarted = false;
+    unsigned long _temperatureRequestedAtMs = 0;
     unsigned long _lastSensorCheckMs = 0;
     unsigned long _lastSensorRecoveryScanMs = 0;
 };

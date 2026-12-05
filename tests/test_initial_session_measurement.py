@@ -21,14 +21,13 @@ class InitialSessionMeasurementTests(unittest.TestCase):
     def test_request_bypasses_interval_but_keeps_conversion_asynchronous(self):
         self.assertIn("void requestImmediateMeasurement();", TEMPERATURE_HEADER)
         self.assertIn(
-            "!_immediateMeasurementRequested &&\n"
-            "            now - _lastMeasurementMs <",
+            "_immediateMeasurementRequested || elapsedMs >= TEMPERATURE_INTERVAL_MS",
             TEMPERATURE,
         )
         request = TEMPERATURE[TEMPERATURE.index(
             "void TemperatureSensor::requestImmediateMeasurement()"
         ):]
-        self.assertIn("_conversionInProgress = false;", request)
+        self.assertIn("_discardConversion = _conversionInProgress;", request)
         self.assertIn("_immediateMeasurementRequested = true;", request)
         self.assertNotIn("delay(", request.split(
             "void TemperatureSensor::cancelImmediateMeasurementRequest()", 1

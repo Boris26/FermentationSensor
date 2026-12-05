@@ -17,8 +17,10 @@ const char* measurementTypeName(MeasurementType type)
 MeasurementTransport::MeasurementTransport(
     ServerClient& serverClient,
     MeasurementOutbox& outbox,
-    PressureSensor& pressureSensor
-) : _serverClient(serverClient), _outbox(outbox), _pressureSensor(pressureSensor)
+    PressureSensor& pressureSensor,
+    MeasurementSequenceSource& sequenceSource
+) : _serverClient(serverClient), _outbox(outbox), _pressureSensor(pressureSensor),
+    _sequenceSource(sequenceSource)
 {
 }
 
@@ -65,6 +67,22 @@ bool MeasurementTransport::lastTemperatureIsEquivalent(
 ) const
 {
     return _outbox.backIsEquivalentTemperature(beer, ambient);
+}
+
+void MeasurementTransport::sendRequestedTemperature(const String& requestId, float beer, float ambient)
+{
+    OutboxEntry measurement = {};
+    if (!_sequenceSource.next(measurement.sequence)) {
+        _serverClient.sendTemperatureRequestError(requestId, "MEASUREMENT_UNAVAILABLE");
+        return;
+    }
+    measurement.type = MeasurementType::TEMPERATURE;
+    measurement.capturedAtMs = static_cast<uint32_t>(millis());
+    measurement.payload.temperature = {
+        beer, ambient, _pressureSensor.getPressurePa(), _pressureSensor.isAvailable()
+    };
+    // Delivery belongs to this socket session and has no outbox retry.
+    _serverClient.sendMeasurement(measurement, measurement.capturedAtMs, requestId);
 }
 
 void MeasurementTransport::resetRuntimeState()

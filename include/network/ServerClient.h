@@ -40,7 +40,7 @@ public:
     uint8_t failedConnectionCycles() const;
     unsigned long currentReconnectDelayMs() const { return _reconnectIntervalMs; }
 
-    bool sendMeasurement(const OutboxEntry& measurement, uint32_t nowMs);
+    bool sendMeasurement(const OutboxEntry& measurement, uint32_t nowMs, const String& requestId = "");
     bool sendMeasurementState(MeasurementState state);
 
     bool takeMeasurementAcknowledgement(uint32_t& sequence);
@@ -50,12 +50,29 @@ public:
     bool takeMeasurementAssignment(String& beerId);
     bool assignFinishedBeerContext(const String& beerId);
     bool sendAssignMeasurementAck(const String& beerId);
+    bool takeTemperatureRequest(String& requestId);
+    bool sendTemperatureRequestSupport();
+    bool sendTemperatureRequestError(const String& requestId, const char* error);
     void clearFinishedBeerContext();
 
     static bool isSafeFinishedBeerId(const String& beerId);
 
 
 private:
+    class GatewayWiFiClient : public WiFiClient
+    {
+    public:
+        size_t write(uint8_t value) override;
+        size_t write(const uint8_t* data, size_t size) override;
+        void beginFrame(uint8_t* frame, size_t capacity);
+        size_t endFrame();
+
+    private:
+        uint8_t* _frame = nullptr;
+        size_t _frameCapacity = 0;
+        size_t _frameSize = 0;
+    };
+
     void connect();
 
     void disconnect(const char* reason);
@@ -66,8 +83,10 @@ private:
 
     bool sendTextMessage(
         const String& message,
-        const char* description
+        const char* description,
+        bool nonBlocking = false
     );
+    bool endMessageNonBlocking();
 
     void handleIncomingMessages();
 
@@ -94,7 +113,7 @@ private:
 
     DeviceIdentity& _deviceIdentity;
 
-    WiFiClient _wifiClient;
+    GatewayWiFiClient _wifiClient;
 
     WebSocketClient* _webSocketClient =
         nullptr;
@@ -114,6 +133,8 @@ private:
     uint8_t _pendingStopMeasurementRequests = 0;
     bool _hasPendingMeasurementAssignment = false;
     String _pendingMeasurementAssignment;
+    String _pendingTemperatureRequest;
+    String _lastTemperatureRequest;
 
     uint8_t _failedConnectionCycles = 0;
 
