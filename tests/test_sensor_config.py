@@ -62,6 +62,9 @@ int main() {
         self.assertIn("fetch('/api/status'", PAGE)
         self.assertIn('ambientSensorId', PAGE)
         self.assertIn('beerSensorId', PAGE)
+        self.assertIn('firmwareVersion', HTTP)
+        self.assertIn('firmwareVersion', PAGE)
+        self.assertIn('Firmwareversion', PAGE)
 
     def test_pressure_runtime_errors_are_tracked_for_status_page(self):
         self.assertIn('_lastReadError = sample.error', PRESSURE)

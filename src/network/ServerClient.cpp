@@ -1,4 +1,5 @@
 #include "network/ServerClient.h"
+#include "config/Config.h"
 #include "session/MeasurementSession.h"
 #include <errno.h>
 #include <lwip/sockets.h>
@@ -513,14 +514,15 @@ void ServerClient::sendRegistration()
 
     String message;
 
-    message.reserve(180);
+    message.reserve(240);
 
-    message += "{\"type\":\"REGISTER_SENSOR\",";
-    message += "\"deviceId\":\"";
+    message += "{\"type\":\"REGISTER_SENSOR\","
+               "\"deviceId\":\"";
     message += _deviceIdentity.getDeviceId();
-    message += "\",";
-    message += "\"deviceName\":\"";
+    message += "\",\"deviceName\":\"";
     message += _deviceIdentity.getDeviceName();
+    message += "\",\"firmwareVersion\":\"";
+    message += FIRMWARE_VERSION_STRING;
     message += "\"}";
 
     if (

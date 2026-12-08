@@ -10,6 +10,11 @@
 
 constexpr char DEVICE_ID[] = "FERM-01";
 
+#ifndef FIRMWARE_VERSION
+#define FIRMWARE_VERSION "0.0.0"
+#endif
+constexpr char FIRMWARE_VERSION_STRING[] = FIRMWARE_VERSION;
+
 
 constexpr unsigned long SERIAL_BAUD_RATE = 115200;
 

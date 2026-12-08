@@ -125,6 +125,8 @@ class NetworkArchitectureTests(unittest.TestCase):
         self.assertLess(success, registration)
         self.assertIn('\\"REGISTER_SENSOR\\"', CLIENT)
         self.assertIn('"REGISTER_SENSOR_ACK"', CLIENT)
+        self.assertIn('firmwareVersion', CLIENT)
+        self.assertIn('FIRMWARE_VERSION_STRING', CLIENT)
 
     def test_cache_contains_all_runtime_endpoint_fields(self):
         for field in ("address", "port", "path", "protocolVersion"):

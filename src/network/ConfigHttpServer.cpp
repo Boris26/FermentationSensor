@@ -1,4 +1,5 @@
 #include "network/ConfigHttpServer.h"
+#include "config/Config.h"
 #include "ConfigPage.h"
 #include "network/ServerClient.h"
 #include "sensors/PressureSensor.h"
@@ -115,6 +116,8 @@ String statusJson(const MeasurementSession& session, const ServerClient& gateway
 
     String s = "{\"measurementState\":\"";
     s += measurementStateName(session.getState());
+    s += "\",\"firmwareVersion\":\"";
+    s += jsonEscape(FIRMWARE_VERSION_STRING);
     s += "\",\"wifi\":{\"rssi\":"; s += String(WiFi.RSSI());
     s += "},\"gateway\":{\"connected\":"; s += gateway.isConnected() ? "true" : "false";
     s += ",\"registered\":"; s += gateway.isRegistered() ? "true" : "false";
@@ -148,6 +151,7 @@ String statusJson(const MeasurementSession& session, const ServerClient& gateway
     if (!pressureAvailable) appendError(s, firstError, "Drucksensor nicht verfügbar");
     else if (pressureAttempted && !pressureReady) appendError(s, firstError, String("Druckmessung fehlgeschlagen: ") + pressure.getLastReadErrorName());
     s += "]}";
+
     return s;
 }
 }
