@@ -22,6 +22,7 @@ public:
     void cancelImmediateMeasurementRequest();
 
     void refresh();
+    bool resetSensorAssignments();
     bool isConversionInProgress() const;
     bool areAllSensorsConnected();
 
@@ -35,6 +36,14 @@ public:
     {
         return _measurementAttempted && _lastMeasurementValid;
     }
+    bool isAmbientLastMeasurementValid() const { return _ambientMeasurementValid; }
+    bool isBeerLastMeasurementValid() const { return _beerMeasurementValid; }
+
+    int getDetectedDeviceCount() const;
+    bool getDetectedAddress(int index, DeviceAddress& address) const;
+    bool isAmbientSensorConnected() const;
+    bool isBeerSensorConnected() const;
+    unsigned long getLastBusScanMs() const { return _lastBusScanMs; }
 
 private:
     unsigned long getConversionTimeMs();
@@ -45,24 +54,24 @@ private:
 
     TemperatureSensorId toSensorId(
         const DeviceAddress& address
-    );
+    ) const;
 
     bool isAmbientSensor(
         const DeviceAddress& address
-    );
+    ) const;
 
     bool isBeerSensor(
         const DeviceAddress& address
-    );
+    ) const;
 
     bool isSensorConnected(
         const TemperatureSensorId& sensorId
-    );
+    ) const;
 
     uint8_t _pin;
 
     OneWire _oneWire;
-    DallasTemperature _sensors;
+    mutable DallasTemperature _sensors;
 
     TemperatureSensorStore& _sensorStore;
 
@@ -85,4 +94,8 @@ private:
     unsigned long _lastMeasurementMs = 0;
     unsigned long _conversionStartedMs = 0;
     unsigned long _conversionTimeMs = 0;
+    unsigned long _lastBusScanMs = 0;
+
+    bool _ambientMeasurementValid = false;
+    bool _beerMeasurementValid = false;
 };

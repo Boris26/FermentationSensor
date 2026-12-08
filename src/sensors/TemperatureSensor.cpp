@@ -23,6 +23,7 @@ void TemperatureSensor::begin()
 {
     _sensors.begin();
     _sensors.setWaitForConversion(false);
+    _lastBusScanMs = millis();
 
     const int sensorCount =
         _sensors.getDeviceCount();
@@ -31,173 +32,97 @@ void TemperatureSensor::begin()
     Serial.println(sensorCount);
 
     if (_sensorStore.hasAmbientSensor()) {
-        _ambientSensorId =
-            _sensorStore.loadAmbientSensor();
+        _ambientSensorId = _sensorStore.loadAmbientSensor();
 
         Serial.print("Stored ambient sensor: ");
 
         DeviceAddress address;
-
-        for (uint8_t i = 0; i < 8; ++i) {
-            address[i] = _ambientSensorId.bytes[i];
-        }
-
+        for (uint8_t i = 0; i < 8; ++i) address[i] = _ambientSensorId.bytes[i];
         printSensorAddress(address);
         Serial.println();
     }
 
     if (_sensorStore.hasBeerSensor()) {
-        _beerSensorId =
-            _sensorStore.loadBeerSensor();
+        _beerSensorId = _sensorStore.loadBeerSensor();
 
         Serial.print("Stored beer sensor: ");
 
         DeviceAddress address;
-
-        for (uint8_t i = 0; i < 8; ++i) {
-            address[i] = _beerSensorId.bytes[i];
-        }
-
+        for (uint8_t i = 0; i < 8; ++i) address[i] = _beerSensorId.bytes[i];
         printSensorAddress(address);
         Serial.println();
     }
 
     for (int i = 0; i < sensorCount; ++i) {
         DeviceAddress address;
-
-        if (!_sensors.getAddress(address, i)) {
-            continue;
-        }
+        if (!_sensors.getAddress(address, i)) continue;
 
         Serial.print("Sensor ");
         Serial.print(i);
         Serial.print(" address: ");
-
         printSensorAddress(address);
         Serial.println();
     }
 
-    // Wenn noch kein Ambient-Sensor bekannt ist
-    // und genau ein Sensor angeschlossen ist,
-    // wird dieser als Ambient-Sensor gelernt.
-    if (
-        !_ambientSensorId.isValid() &&
-        sensorCount == 1
-    ) {
+    // Learning is intentionally conservative: exactly one connected sensor is
+    // Ambient until an existing Ambient is known. Only exactly one unknown
+    // sensor is assigned as Beer. Address order is never used for assignment.
+    if (!_ambientSensorId.isValid() && sensorCount == 1) {
         DeviceAddress address;
-
         if (_sensors.getAddress(address, 0)) {
-            const TemperatureSensorId sensorId =
-                toSensorId(address);
-
+            const TemperatureSensorId sensorId = toSensorId(address);
             if (_sensorStore.saveAmbientSensor(sensorId)) {
                 _ambientSensorId = sensorId;
-
-                Serial.print(
-                    "Ambient sensor learned: "
-                );
-
+                Serial.print("Ambient sensor learned: ");
                 printSensorAddress(address);
                 Serial.println();
             }
         }
     }
 
-    // Wenn Ambient bekannt ist, suchen wir nach
-    // weiteren Sensoren.
-    //
-    // Genau ein weiterer Sensor:
-    // -> als Beer-Sensor lernen.
-    //
-    // Mehrere unbekannte Sensoren:
-    // -> keine automatische Zuordnung.
     if (_ambientSensorId.isValid()) {
         int unknownCount = 0;
-
         TemperatureSensorId unknownSensorId;
         DeviceAddress unknownAddress;
 
         for (int i = 0; i < sensorCount; ++i) {
             DeviceAddress address;
+            if (!_sensors.getAddress(address, i)) continue;
 
-            if (!_sensors.getAddress(address, i)) {
-                continue;
-            }
-
-            const TemperatureSensorId sensorId =
-                toSensorId(address);
-
-            if (sensorId.equals(_ambientSensorId)) {
-                continue;
-            }
+            const TemperatureSensorId sensorId = toSensorId(address);
+            if (sensorId.equals(_ambientSensorId)) continue;
 
             ++unknownCount;
-
             unknownSensorId = sensorId;
-
-            for (uint8_t j = 0; j < 8; ++j) {
-                unknownAddress[j] = address[j];
-            }
+            for (uint8_t j = 0; j < 8; ++j) unknownAddress[j] = address[j];
         }
 
-        if (unknownCount == 1) {
-            if (
-                !_beerSensorId.isValid() ||
-                !unknownSensorId.equals(_beerSensorId)
-            ) {
-                if (
-                    _sensorStore.saveBeerSensor(
-                        unknownSensorId
-                    )
-                ) {
-                    _beerSensorId =
-                        unknownSensorId;
-
-                    Serial.print(
-                        "Beer sensor learned: "
-                    );
-
-                    printSensorAddress(
-                        unknownAddress
-                    );
-
-                    Serial.println();
-                }
+        if (unknownCount == 1 && !_beerSensorId.isValid()) {
+            if (_sensorStore.saveBeerSensor(unknownSensorId)) {
+                _beerSensorId = unknownSensorId;
+                Serial.print("Beer sensor learned: ");
+                printSensorAddress(unknownAddress);
+                Serial.println();
             }
-        }
-        else if (unknownCount > 1) {
-            Serial.println(
-                "Multiple unknown temperature sensors found."
-            );
+        } else if (unknownCount > 1) {
+            Serial.println("Multiple unknown temperature sensors found.");
         }
     }
 
-    // Aktuellen Verbindungsstatus ausgeben.
     if (_ambientSensorId.isValid()) {
         Serial.print("Ambient sensor: ");
-
-        if (isSensorConnected(_ambientSensorId)) {
-            Serial.println("connected");
-        }
-        else {
-            Serial.println("disconnected");
-        }
+        Serial.println(isSensorConnected(_ambientSensorId) ? "connected" : "disconnected");
     }
 
     if (_beerSensorId.isValid()) {
         Serial.print("Beer sensor: ");
-
-        if (isSensorConnected(_beerSensorId)) {
-            Serial.println("connected");
-        }
-        else {
-            Serial.println("disconnected");
-        }
+        Serial.println(isSensorConnected(_beerSensorId) ? "connected" : "disconnected");
     }
 
-    // Take one real reading immediately after boot. This confirms both stored
-    // sensor identities early and lets the steady-state readiness check use the
-    // cached measurement result instead of repeatedly scanning the OneWire bus.
+    _ambientMeasurementValid = false;
+    _beerMeasurementValid = false;
+    _measurementAttempted = false;
+    _lastMeasurementValid = false;
     _immediateMeasurementRequested = true;
 }
 
@@ -250,6 +175,9 @@ bool TemperatureSensor::update(bool onDemandRequested)
     bool beerMeasurementReceived =
         false;
 
+    _ambientMeasurementValid = false;
+    _beerMeasurementValid = false;
+
 
     for (int i = 0; i < sensorCount; ++i) {
         DeviceAddress address;
@@ -266,38 +194,28 @@ bool TemperatureSensor::update(bool onDemandRequested)
 
         if (isAmbientSensor(address)) {
             if (temperature == DEVICE_DISCONNECTED_C || !isfinite(temperature)) {
-                Serial.println(
-                    "Ambient temperature sensor returned an invalid value."
-                );
-
+                Serial.println("Ambient temperature sensor returned an invalid value.");
                 continue;
             }
 
-            _ambientTemperature =
-                temperature;
-
-            ambientMeasurementReceived =
-                true;
+            _ambientTemperature = temperature;
+            _ambientMeasurementValid = true;
+            ambientMeasurementReceived = true;
         }
         else if (isBeerSensor(address)) {
             if (temperature == DEVICE_DISCONNECTED_C || !isfinite(temperature)) {
-                Serial.println(
-                    "Beer temperature sensor returned an invalid value."
-                );
-
+                Serial.println("Beer temperature sensor returned an invalid value.");
                 continue;
             }
 
-            _beerTemperature =
-                temperature;
-
-            beerMeasurementReceived =
-                true;
+            _beerTemperature = temperature;
+            _beerMeasurementValid = true;
+            beerMeasurementReceived = true;
         }
         else {
-            Serial.print(
-                "Unknown sensor "
-            );
+            Serial.print("Unknown sensor ");
+            printSensorAddress(address);
+            Serial.println();
         }
     }
 
@@ -413,7 +331,7 @@ void TemperatureSensor::printSensorAddress(
 TemperatureSensorId
 TemperatureSensor::toSensorId(
     const DeviceAddress& address
-)
+) const
 {
     TemperatureSensorId sensorId;
 
@@ -426,33 +344,23 @@ TemperatureSensor::toSensorId(
 
 bool TemperatureSensor::isAmbientSensor(
     const DeviceAddress& address
-)
+) const
 {
-    if (!_ambientSensorId.isValid()) {
-        return false;
-    }
-
-    return _ambientSensorId.equals(
-        toSensorId(address)
-    );
+    if (!_ambientSensorId.isValid()) return false;
+    return _ambientSensorId.equals(toSensorId(address));
 }
 
 bool TemperatureSensor::isBeerSensor(
     const DeviceAddress& address
-)
+) const
 {
-    if (!_beerSensorId.isValid()) {
-        return false;
-    }
-
-    return _beerSensorId.equals(
-        toSensorId(address)
-    );
+    if (!_beerSensorId.isValid()) return false;
+    return _beerSensorId.equals(toSensorId(address));
 }
 
 bool TemperatureSensor::isSensorConnected(
     const TemperatureSensorId& sensorId
-)
+) const
 {
     if (!sensorId.isValid()) {
         return false;
@@ -479,20 +387,103 @@ bool TemperatureSensor::isSensorConnected(
     return false;
 }
 
+int TemperatureSensor::getDetectedDeviceCount() const
+{
+    return _sensors.getDeviceCount();
+}
+
+bool TemperatureSensor::getDetectedAddress(int index, DeviceAddress& address) const
+{
+    return _sensors.getAddress(address, index);
+}
+
+bool TemperatureSensor::isAmbientSensorConnected() const
+{
+    return isSensorConnected(_ambientSensorId);
+}
+
+bool TemperatureSensor::isBeerSensorConnected() const
+{
+    return isSensorConnected(_beerSensorId);
+}
+
 void TemperatureSensor::refresh()
 {
-    if (_conversionInProgress) {
-        return;
-    }
+    if (_conversionInProgress) return;
 
     _sensors.begin();
+    _lastBusScanMs = millis();
 
-    // A rediscovery invalidates the previous measurement-health result. The
-    // following readiness check may use the newly discovered addresses, and a
-    // fresh asynchronous conversion is requested immediately afterwards.
+    const int sensorCount = _sensors.getDeviceCount();
+
+    if (!_ambientSensorId.isValid() && sensorCount == 1) {
+        DeviceAddress address;
+        if (_sensors.getAddress(address, 0)) {
+            const TemperatureSensorId sensorId = toSensorId(address);
+            if (_sensorStore.saveAmbientSensor(sensorId)) {
+                _ambientSensorId = sensorId;
+                Serial.print("Ambient sensor learned: ");
+                printSensorAddress(address);
+                Serial.println();
+            }
+        }
+    }
+
+    if (_ambientSensorId.isValid()) {
+        int unknownCount = 0;
+        TemperatureSensorId unknownSensorId;
+        DeviceAddress unknownAddress;
+
+        for (int i = 0; i < sensorCount; ++i) {
+            DeviceAddress address;
+            if (!_sensors.getAddress(address, i)) continue;
+
+            const TemperatureSensorId sensorId = toSensorId(address);
+            if (sensorId.equals(_ambientSensorId)) continue;
+
+            ++unknownCount;
+            unknownSensorId = sensorId;
+            for (uint8_t j = 0; j < 8; ++j) unknownAddress[j] = address[j];
+        }
+
+        if (unknownCount == 1 && !_beerSensorId.isValid()) {
+            if (_sensorStore.saveBeerSensor(unknownSensorId)) {
+                _beerSensorId = unknownSensorId;
+                Serial.print("Beer sensor learned: ");
+                printSensorAddress(unknownAddress);
+                Serial.println();
+            }
+        }
+    }
+
     _measurementAttempted = false;
     _lastMeasurementValid = false;
+    _ambientMeasurementValid = false;
+    _beerMeasurementValid = false;
     _immediateMeasurementRequested = true;
+}
+
+bool TemperatureSensor::resetSensorAssignments()
+{
+    if (_conversionInProgress) return false;
+
+    const bool ambientCleared = _sensorStore.clearAmbientSensor();
+    const bool beerCleared = _sensorStore.clearBeerSensor();
+
+    if (!ambientCleared || !beerCleared) return false;
+
+    _ambientSensorId = TemperatureSensorId{};
+    _beerSensorId = TemperatureSensorId{};
+    _ambientTemperature = DEVICE_DISCONNECTED_C;
+    _beerTemperature = DEVICE_DISCONNECTED_C;
+    _ambientMeasurementValid = false;
+    _beerMeasurementValid = false;
+    _measurementAttempted = false;
+    _lastMeasurementValid = false;
+    _discardConversion = false;
+
+    begin();
+    return true;
 }
 
 

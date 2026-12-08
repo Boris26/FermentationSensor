@@ -98,6 +98,13 @@ String sensorIdString(const TemperatureSensorId& id)
     return value;
 }
 
+TemperatureSensorId sensorIdFromAddress(const DeviceAddress& address)
+{
+    TemperatureSensorId id;
+    for (size_t i = 0; i < TemperatureSensorId::SIZE; ++i) id.bytes[i] = address[i];
+    return id;
+}
+
 void appendError(String& json, bool& first, const String& error)
 {
     if (!first) json += ',';
@@ -127,10 +134,34 @@ String statusJson(const MeasurementSession& session, const ServerClient& gateway
     s += ",\"ready\":"; s += temperatureReady ? "true" : "false";
     s += ",\"ambientId\":\""; s += sensorIdString(temperature.getAmbientSensorId()); s += "\"";
     s += ",\"beerId\":\""; s += sensorIdString(temperature.getBeerSensorId()); s += "\"";
+    s += ",\"ambientConnected\":"; s += temperature.isAmbientSensorConnected() ? "true" : "false";
+    s += ",\"beerConnected\":"; s += temperature.isBeerSensorConnected() ? "true" : "false";
+    s += ",\"ambientMeasurementValid\":"; s += temperature.isAmbientLastMeasurementValid() ? "true" : "false";
+    s += ",\"beerMeasurementValid\":"; s += temperature.isBeerLastMeasurementValid() ? "true" : "false";
     s += ",\"ambientC\":";
-    if (temperatureReady) s += String(temperature.getAmbientTemperature(), 2); else s += "null";
+    if (temperature.isAmbientLastMeasurementValid()) s += String(temperature.getAmbientTemperature(), 2); else s += "null";
     s += ",\"beerC\":";
-    if (temperatureReady) s += String(temperature.getBeerTemperature(), 2); else s += "null";
+    if (temperature.isBeerLastMeasurementValid()) s += String(temperature.getBeerTemperature(), 2); else s += "null";
+    s += ",\"detectedDeviceCount\":"; s += String(temperature.getDetectedDeviceCount());
+    s += ",\"lastBusScanMs\":"; s += String(temperature.getLastBusScanMs());
+    s += ",\"devices\":[";
+
+    bool firstDevice = true;
+    const int detectedCount = temperature.getDetectedDeviceCount();
+    for (int i = 0; i < detectedCount; ++i) {
+        DeviceAddress address;
+        if (!temperature.getDetectedAddress(i, address)) continue;
+        TemperatureSensorId id = sensorIdFromAddress(address);
+        if (!firstDevice) s += ',';
+        s += "{\"address\":\""; s += sensorIdString(id); s += "\"";
+        s += ",\"role\":\"";
+        if (temperature.getAmbientSensorId().isValid() && temperature.getAmbientSensorId().equals(id)) s += "AMBIENT";
+        else if (temperature.getBeerSensorId().isValid() && temperature.getBeerSensorId().equals(id)) s += "BEER";
+        else s += "UNKNOWN";
+        s += "\"}";
+        firstDevice = false;
+    }
+    s += ']';
     s += '}';
 
     s += ",\"pressure\":{\"available\":"; s += pressureAvailable ? "true" : "false";
@@ -187,7 +218,26 @@ void ConfigHttpServer::processRequest()
     else if (request == "GET /api/config") respond(200,"application/json",configJson(_config.get()));
     else if (request == "GET /api/device") respond(200,"application/json",String("{\"deviceId\":\"") + jsonEscape(_identity.getDeviceId()) + "\",\"deviceName\":\"" + jsonEscape(_identity.getDeviceName()) + "\"}");
     else if (request == "GET /api/status") respond(200,"application/json",statusJson(_session, _gateway, _temperatureSensor, _pressureSensor));
-    else if (request == "POST /api/config") {
+    else if (request == "POST /api/temperature/scan") {
+        if (_session.getState() != MeasurementState::IDLE) {
+            respond(409,"application/json","{\"success\":false,\"error\":\"measurement session must be IDLE\"}");
+        } else if (_temperatureSensor.isConversionInProgress()) {
+            respond(409,"application/json","{\"success\":false,\"error\":\"temperature conversion in progress\"}");
+        } else {
+            _temperatureSensor.refresh();
+            respond(200,"application/json","{\"success\":true}");
+        }
+    } else if (request == "POST /api/temperature/reset") {
+        if (_session.getState() != MeasurementState::IDLE) {
+            respond(409,"application/json","{\"success\":false,\"error\":\"measurement session must be IDLE\"}");
+        } else if (_temperatureSensor.isConversionInProgress()) {
+            respond(409,"application/json","{\"success\":false,\"error\":\"temperature conversion in progress\"}");
+        } else if (!_temperatureSensor.resetSensorAssignments()) {
+            respond(500,"application/json","{\"success\":false,\"error\":\"temperature sensor assignments could not be cleared\"}");
+        } else {
+            respond(200,"application/json","{\"success\":true,\"changed\":true}");
+        }
+    } else if (request == "POST /api/config") {
         if (_session.getState() != MeasurementState::IDLE) { respond(409,"application/json","{\"success\":false,\"error\":\"measurement session must be IDLE\"}"); return; }
         SensorConfig candidate = SensorConfig::defaults(); String parseError;
         if (!parseConfig(_body,candidate,parseError)) { respond(400,"application/json",String("{\"success\":false,\"error\":\"") + jsonEscape(parseError) + "\"}"); return; }
