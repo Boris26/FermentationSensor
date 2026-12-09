@@ -9,6 +9,7 @@
 #include <cstdlib>
 
 namespace {
+String jsonEscape(const String& input);
 constexpr uint16_t PORT = 80;
 constexpr size_t MAX_HEADERS = 1024, MAX_BODY = 2048, BYTE_BUDGET = 256;
 
@@ -50,6 +51,12 @@ bool parseConfig(const String& json, SensorConfig& c, String& error)
 #define BAD(msg) do { error = msg; return false; } while (0)
     if (!readNumber(json,"version",version) || version != 1) BAD("version must be 1");
     if (!readBool(json,"events",c.eventDiagnosticsEnabled) || !readBool(json,"rawPressure",c.rawPressureDiagnosticsEnabled)) BAD("diagnostics values must be JSON booleans");
+    if (!readBool(json,"remoteLoggingEnabled",c.remoteLoggingEnabled)) BAD("remoteLoggingEnabled must be a JSON boolean");
+    int urlStart; if (!valueStart(json,"remoteLoggingUrl",urlStart) || urlStart >= static_cast<int>(json.length()) || json[urlStart] != '"') BAD("remoteLoggingUrl missing or invalid");
+    int urlEnd = json.indexOf('"', urlStart + 1);
+    if (urlEnd < 0 || urlEnd - urlStart - 1 >= static_cast<int>(SensorConfig::REMOTE_LOGGING_URL_LENGTH)) BAD("remoteLoggingUrl too long");
+    String url = json.substring(urlStart + 1, urlEnd);
+    url.toCharArray(c.remoteLoggingUrl, SensorConfig::REMOTE_LOGGING_URL_LENGTH);
     if (!uintValue(json,"sampleIntervalMs",c.sampleIntervalMs) || !uintValue(json,"calibrationMs",c.calibrationMs) ||
         !uintValue(json,"minDurationMs",c.minDurationMs) || !uintValue(json,"maxDurationMs",c.maxDurationMs) ||
         !uintValue(json,"refractoryMs",c.refractoryMs) || !uintValue(json,"windowMs",c.bubbleActivityWindowMs)) BAD("integer field missing or invalid");
@@ -70,9 +77,13 @@ String configJson(const SensorConfig& c)
     s += ",\"minTriggerDeltaPa\":" + String(c.minTriggerDeltaPa,6) + ",\"noiseFactor\":" + String(c.noiseFactor,6) + ",\"releaseFactor\":" + String(c.releaseFactor,6);
     s += ",\"minDurationMs\":" + String(c.minDurationMs) + ",\"maxDurationMs\":" + String(c.maxDurationMs) + ",\"refractoryMs\":" + String(c.refractoryMs);
     s += ",\"baselineTrackingAlpha\":" + String(c.baselineTrackingAlpha,6) + "},\"aggregation\":{\"windowMs\":" + String(c.bubbleActivityWindowMs);
-    s += "},\"temperature\":{\"sendDeltaC\":" + String(c.temperatureSendDeltaC,6) + "}}"; return s;
+    s += "},\"temperature\":{\"sendDeltaC\":" + String(c.temperatureSendDeltaC,6);
+    s += "},\"remoteLogging\":{\"enabled\":";
+    s += c.remoteLoggingEnabled ? "true" : "false";
+    s += ",\"url\":\"" + jsonEscape(c.remoteLoggingUrl) + "\"}";
+    s += "}";
+    return s;
 }
-String jsonEscape(const String& input) { String out; for (size_t i=0;i<input.length();++i) { const char c=input[i]; if (c == '\\' || c == '"') out += '\\'; out += c; } return out; }
 
 const char* measurementStateName(MeasurementState state)
 {
@@ -185,6 +196,7 @@ String statusJson(const MeasurementSession& session, const ServerClient& gateway
 
     return s;
 }
+String jsonEscape(const String& input) { String out; for (size_t i=0;i<input.length();++i) { const char c=input[i]; if (c == '\\' || c == '"') out += '\\'; out += c; } return out; }
 }
 
 ConfigHttpServer::ConfigHttpServer(SensorConfigService& config, DeviceIdentity& identity,

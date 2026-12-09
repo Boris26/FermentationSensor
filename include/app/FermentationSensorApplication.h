@@ -14,6 +14,7 @@
 #include "network/MeasurementOutbox.h"
 #include "network/MeasurementSequenceAllocator.h"
 #include "network/NetworkManager.h"
+#include "network/RemoteLogger.h"
 #include "network/ServerClient.h"
 #include "network/TemperatureTransmissionPolicy.h"
 #include "network/WifiSetupPortal.h"
@@ -69,6 +70,7 @@ private:
     ErrorLed _errorLed;
     GatewayConnectionManager _gatewayConnection;
     MeasurementTransport _measurementTransport;
+    RemoteLogger _remoteLogger;
     StatusController _statusController;
     SensorSessionCoordinator _sensorSession;
     StorageMaintenanceConsole _maintenanceConsole;

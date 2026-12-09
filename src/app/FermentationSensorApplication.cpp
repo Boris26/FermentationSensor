@@ -38,13 +38,14 @@ FermentationSensorApplication::FermentationSensorApplication() :
     ),
     _measurementTransport(_serverClient, _measurementOutbox, _pressureSensor,
                           _measurementSequenceAllocator),
+    _remoteLogger(_deviceIdentity),
     _statusController(
         _statusLed, _sessionLed, _errorLed, _networkManager, _serverClient
     ),
     _sensorSession(
         _temperatureSensor, _pressureSensor, _measurementButton,
         _measurementSession, _temperaturePolicy, _measurementTransport,
-        _statusController, _serverClient
+        _statusController, _serverClient, _remoteLogger
     ),
     _maintenanceConsole(_storageMaintenance)
 {
@@ -68,10 +69,12 @@ void FermentationSensorApplication::begin()
     _deviceIdentity.begin();
     _sensorConfigStore.begin();
     _sensorConfigService.begin();
+    _remoteLogger.begin(_sensorConfigService.get());
     _measurementSequenceStore.begin();
     _measurementSequenceReady = _measurementSequenceAllocator.begin();
     if (!_measurementSequenceReady) {
         Serial.println("MEASUREMENT_SEQUENCE_INITIALIZATION_FAILED");
+        _remoteLogger.error("Storage", "MEASUREMENT_SEQUENCE_INITIALIZATION_FAILED");
         _errorLed.on();
         _maintenanceConsole.announceAvailable();
     }
@@ -106,6 +109,15 @@ void FermentationSensorApplication::update()
     const unsigned long inputMs = millis() - partStart;
     partStart = millis();
     _networkManager.update();
+    static bool wifiWasConnected = false;
+    const bool wifiConnected = _networkManager.isConnected();
+    if (wifiConnected) {
+        _remoteLogger.onWifiConnected();
+    } else if (wifiWasConnected) {
+        _remoteLogger.error("Network", "WIFI_DISCONNECTED");
+    }
+    wifiWasConnected = wifiConnected;
+    _remoteLogger.update(_sensorConfigService.get());
     const unsigned long wifiMs = millis() - partStart;
     partStart = millis();
     _wifiSetupPortal.update();

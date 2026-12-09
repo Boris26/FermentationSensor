@@ -49,11 +49,6 @@ int main() {
         section=HTTP[HTTP.index('String configJson'):HTTP.index('const char* measurementStateName')]
         self.assertNotIn('ssid',section.lower()); self.assertNotIn('password',section.lower())
 
-    def test_page_is_self_contained_and_defaults_do_not_post(self):
-        self.assertNotIn('https://', PAGE); self.assertNotIn('http://', PAGE)
-        self.assertIn("defaults.onclick=()=>fill(defaults)", PAGE)
-        self.assertIn("fetch('/api/config'", PAGE)
-
     def test_live_status_exposes_sensor_ids_and_errors(self):
         self.assertIn('GET /api/status', HTTP)
         self.assertIn('ambientId', HTTP)
@@ -79,5 +74,11 @@ int main() {
 
     def test_boolean_parser_is_strict(self):
         self.assertIn('== "true"', HTTP); self.assertIn('== "false"', HTTP)
+
+    def test_page_is_self_contained_and_defaults_do_not_post(self):
+        self.assertNotIn('https://cdn.', PAGE)
+        self.assertIn('http://192.168.178.72:9428/insert/jsonline', PAGE)
+        self.assertIn("defaults.onclick=()=>fill(defaults)", PAGE)
+        self.assertIn("fetch('/api/config'", PAGE)
 
 if __name__ == '__main__': unittest.main()

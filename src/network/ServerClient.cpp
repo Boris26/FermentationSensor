@@ -816,10 +816,7 @@ void ServerClient::handleMessage(
         String requestId;
         if (!_registered || !parseStringField(message, "requestId", requestId) ||
             !isCanonicalRequestId(requestId) || requestId == _lastTemperatureRequest) return;
-        String beerId;
-        if (!parseStringField(message, "beerId", beerId) || beerId != _finishedBeerId) {
-            sendTemperatureRequestError(requestId, "MONITORING_INACTIVE");
-        } else if (!_pendingTemperatureRequest.isEmpty()) {
+        if (!_pendingTemperatureRequest.isEmpty()) {
             sendTemperatureRequestError(requestId, "SENSOR_BUSY");
         } else {
             _lastTemperatureRequest = requestId;
@@ -994,9 +991,17 @@ bool ServerClient::sendMeasurement(
         message += "\",\"sequence\":";
         message += String(measurement.sequence);
         message += ",\"beerTemperature\":";
-        message += String(measurement.payload.temperature.beerTemperature, 1);
+        if (measurement.payload.temperature.beerTemperatureValid) {
+            message += String(measurement.payload.temperature.beerTemperature, 1);
+        } else {
+            message += "null";
+        }
         message += ",\"ambientTemperature\":";
-        message += String(measurement.payload.temperature.ambientTemperature, 1);
+        if (measurement.payload.temperature.ambientTemperatureValid) {
+            message += String(measurement.payload.temperature.ambientTemperature, 1);
+        } else {
+            message += "null";
+        }
         if (measurement.payload.temperature.pressureAvailable) {
             message += ",\"pressurePa\":";
             message += String(measurement.payload.temperature.pressurePa, 2);

@@ -7,12 +7,27 @@
 #include "input/MeasurementButton.h"
 #include "network/TemperatureTransmissionPolicy.h"
 #include "network/ServerClient.h"
+#include "network/RemoteLogger.h"
 #include "sensors/PressureSensor.h"
 #include "sensors/TemperatureSensor.h"
 
 namespace
 {
 constexpr unsigned long TEMPERATURE_REQUEST_LIFETIME_MS = 5000;
+
+String temperatureSensorIdString(const TemperatureSensorId& id)
+{
+    if (!id.isValid()) return "";
+    static constexpr char HEX_DIGITS[] = "0123456789ABCDEF";
+    String value;
+    value.reserve(23);
+    for (size_t i = 0; i < TemperatureSensorId::SIZE; ++i) {
+        if (i > 0) value += ':';
+        value += HEX_DIGITS[(id.bytes[i] >> 4) & 0x0F];
+        value += HEX_DIGITS[id.bytes[i] & 0x0F];
+    }
+    return value;
+}
 }
 
 SensorSessionCoordinator::SensorSessionCoordinator(
@@ -20,10 +35,11 @@ SensorSessionCoordinator::SensorSessionCoordinator(
     MeasurementButton& button, MeasurementSession& session,
     TemperatureTransmissionPolicy& temperaturePolicy,
     MeasurementTransport& transport, StatusController& status,
-    ServerClient& serverClient
+    ServerClient& serverClient, RemoteLogger& remoteLogger
 ) : _temperatureSensor(temperatureSensor), _pressureSensor(pressureSensor),
     _button(button), _session(session), _temperaturePolicy(temperaturePolicy),
-    _transport(transport), _status(status), _serverClient(serverClient)
+    _transport(transport), _status(status), _serverClient(serverClient),
+    _remoteLogger(remoteLogger)
 {
 }
 
@@ -114,6 +130,7 @@ void SensorSessionCoordinator::updateMeasurements(bool sequenceReady)
     const bool newMeasurement = _temperatureSensor.update(
         !_temperatureRequestId.isEmpty() && !_requestConversionStarted
     );
+    publishTemperatureDiagnostics();
     updateSensorInitialization();
     if (!_temperatureSensor.isOnDemandConversion()) {
         queueTemperatureIfEligible(sequenceReady, newMeasurement);
@@ -122,10 +139,13 @@ void SensorSessionCoordinator::updateMeasurements(bool sequenceReady)
     const bool converting = _temperatureSensor.isConversionInProgress();
     if (!wasConverting && converting) _requestConversionStarted = true;
     if (wasConverting && !converting && _requestConversionStarted) {
-        if (newMeasurement) {
+        const bool beerValid = _temperatureSensor.isBeerLastMeasurementValid();
+        const bool ambientValid = _temperatureSensor.isAmbientLastMeasurementValid();
+        if (beerValid || ambientValid) {
             _transport.sendRequestedTemperature(
-                _temperatureRequestId, _temperatureSensor.getBeerTemperature(),
-                _temperatureSensor.getAmbientTemperature()
+                _temperatureRequestId,
+                _temperatureSensor.getBeerTemperature(), beerValid,
+                _temperatureSensor.getAmbientTemperature(), ambientValid
             );
         } else {
             _serverClient.sendTemperatureRequestError(_temperatureRequestId, "TEMPERATURE_READ_FAILED");
@@ -139,12 +159,11 @@ void SensorSessionCoordinator::handleTemperatureRequest(bool sequenceReady)
 {
     if (!_temperatureRequestId.isEmpty()) {
         const bool connected = _serverClient.isConnected() && _serverClient.isRegistered();
-        const bool active = _session.isRunning() && !_serverClient.finishedBeerId().isEmpty();
         const bool expired = millis() - _temperatureRequestedAtMs >= TEMPERATURE_REQUEST_LIFETIME_MS;
-        if (!connected || !active || expired) {
+        if (!connected || expired) {
             if (connected) {
                 _serverClient.sendTemperatureRequestError(
-                    _temperatureRequestId, active ? "MEASUREMENT_UNAVAILABLE" : "MONITORING_INACTIVE"
+                    _temperatureRequestId, "MEASUREMENT_UNAVAILABLE"
                 );
             }
             _temperatureRequestId = "";
@@ -153,9 +172,7 @@ void SensorSessionCoordinator::handleTemperatureRequest(bool sequenceReady)
     }
     String requestId;
     if (!_serverClient.takeTemperatureRequest(requestId)) return;
-    if (!_session.isRunning() || _serverClient.finishedBeerId().isEmpty()) {
-        _serverClient.sendTemperatureRequestError(requestId, "MONITORING_INACTIVE");
-    } else if (!sequenceReady) {
+    if (!sequenceReady) {
         _serverClient.sendTemperatureRequestError(requestId, "MEASUREMENT_UNAVAILABLE");
     } else if (!_temperatureRequestId.isEmpty()) {
         _serverClient.sendTemperatureRequestError(requestId, "SENSOR_BUSY");
@@ -263,17 +280,42 @@ void SensorSessionCoordinator::resetSessionRuntime(bool clearAssignment)
     _transport.resetRuntimeState();
     _temperaturePolicy.resetRuntimeState();
     _pressureSensor.onSessionStopped();
-    _temperatureSensor.cancelImmediateMeasurementRequest();
-    if (!_temperatureRequestId.isEmpty()) {
-        _serverClient.sendTemperatureRequestError(_temperatureRequestId, "MONITORING_INACTIVE");
-        _temperatureRequestId = "";
-        _requestConversionStarted = false;
-    }
     _initialMeasurementPending = false;
     if (clearAssignment) _serverClient.clearFinishedBeerContext();
     _lastState = MeasurementState::IDLE;
     _status.showMeasurementState(MeasurementState::IDLE);
     if (previousState != MeasurementState::IDLE) {
         publishMeasurementState(MeasurementState::IDLE);
+    }
+}
+
+void SensorSessionCoordinator::publishTemperatureDiagnostics()
+{
+    if (_temperatureSensor.hasAmbientDiagnosticUpdate()) {
+        const String sensorId = temperatureSensorIdString(_temperatureSensor.getAmbientSensorId());
+        if (_temperatureSensor.isAmbientDiagnosticFailed()) {
+            String message = "TEMPERATURE_SENSOR_FAILED role=AMBIENT sensorId=";
+            message += sensorId;
+            if (_temperatureSensor.getAmbientDiagnosticError() != nullptr) {
+                message += " error=";
+                message += _temperatureSensor.getAmbientDiagnosticError();
+            }
+            _remoteLogger.error("TemperatureSensor", message.c_str());
+        }
+        _temperatureSensor.acknowledgeAmbientDiagnosticUpdate();
+    }
+
+    if (_temperatureSensor.hasBeerDiagnosticUpdate()) {
+        const String sensorId = temperatureSensorIdString(_temperatureSensor.getBeerSensorId());
+        if (_temperatureSensor.isBeerDiagnosticFailed()) {
+            String message = "TEMPERATURE_SENSOR_FAILED role=BEER sensorId=";
+            message += sensorId;
+            if (_temperatureSensor.getBeerDiagnosticError() != nullptr) {
+                message += " error=";
+                message += _temperatureSensor.getBeerDiagnosticError();
+            }
+            _remoteLogger.error("TemperatureSensor", message.c_str());
+        }
+        _temperatureSensor.acknowledgeBeerDiagnosticUpdate();
     }
 }

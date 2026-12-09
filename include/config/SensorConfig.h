@@ -1,11 +1,15 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 struct SensorConfig {
     static constexpr uint16_t VERSION = 1;
     static constexpr bool DEFAULT_EVENT_DIAGNOSTICS = true;
     static constexpr bool DEFAULT_RAW_PRESSURE_DIAGNOSTICS = false;
+    static constexpr bool DEFAULT_REMOTE_LOGGING_ENABLED = true;
+    static constexpr size_t REMOTE_LOGGING_URL_LENGTH = 192;
+    static constexpr char DEFAULT_REMOTE_LOGGING_URL[] = "http://192.168.178.72:9428/insert/jsonline";
     static constexpr uint32_t DEFAULT_SAMPLE_INTERVAL_MS = 100;
     static constexpr uint32_t DEFAULT_CALIBRATION_MS = 300000;
     static constexpr float DEFAULT_MIN_TRIGGER_DELTA_PA = 0.50f;
@@ -30,6 +34,8 @@ struct SensorConfig {
     float baselineTrackingAlpha;
     uint32_t bubbleActivityWindowMs;
     float temperatureSendDeltaC;
+    bool remoteLoggingEnabled;
+    char remoteLoggingUrl[REMOTE_LOGGING_URL_LENGTH];
 
     static SensorConfig defaults();
     bool validate(const char*& error) const;

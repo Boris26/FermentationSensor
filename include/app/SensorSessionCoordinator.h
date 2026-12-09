@@ -8,6 +8,7 @@ class MeasurementTransport;
 class PressureSensor;
 class StatusController;
 class ServerClient;
+class RemoteLogger;
 class TemperatureSensor;
 class TemperatureTransmissionPolicy;
 
@@ -22,7 +23,8 @@ public:
         TemperatureTransmissionPolicy& temperaturePolicy,
         MeasurementTransport& transport,
         StatusController& status,
-        ServerClient& serverClient
+        ServerClient& serverClient,
+        RemoteLogger& remoteLogger
     );
 
     void begin();
@@ -41,6 +43,7 @@ private:
     void handleTemperatureRequest(bool sequenceReady);
     bool publishMeasurementState(MeasurementState state, bool force = false);
     void resetSessionRuntime(bool clearAssignment);
+    void publishTemperatureDiagnostics();
 
     TemperatureSensor& _temperatureSensor;
     PressureSensor& _pressureSensor;
@@ -50,6 +53,7 @@ private:
     MeasurementTransport& _transport;
     StatusController& _status;
     ServerClient& _serverClient;
+    RemoteLogger& _remoteLogger;
     MeasurementState _lastState = MeasurementState::IDLE;
     MeasurementState _lastPublishedState = MeasurementState::IDLE;
     bool _hasPublishedState = false;
