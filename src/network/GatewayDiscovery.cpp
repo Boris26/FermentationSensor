@@ -1,4 +1,5 @@
 #include "network/GatewayDiscovery.h"
+#include "network/SerialLogger.h"
 
 namespace {
 constexpr char SERVICE_NAME[] = "_brewferment._tcp.local";

@@ -60,6 +60,7 @@ void FermentationSensorApplication::printBootDiagnostics()
 
 void FermentationSensorApplication::begin()
 {
+    SerialLoggerOutputInstance.begin(&_remoteLogger);
     Serial.begin(SERIAL_BAUD_RATE);
     const unsigned long serialWaitStart = millis();
     while (!Serial && millis() - serialWaitStart < 3000) delay(10);
@@ -74,7 +75,6 @@ void FermentationSensorApplication::begin()
     _measurementSequenceReady = _measurementSequenceAllocator.begin();
     if (!_measurementSequenceReady) {
         Serial.println("MEASUREMENT_SEQUENCE_INITIALIZATION_FAILED");
-        _remoteLogger.error("Storage", "MEASUREMENT_SEQUENCE_INITIALIZATION_FAILED");
         _errorLed.on();
         _maintenanceConsole.announceAvailable();
     }
@@ -114,7 +114,7 @@ void FermentationSensorApplication::update()
     if (wifiConnected) {
         _remoteLogger.onWifiConnected();
     } else if (wifiWasConnected) {
-        _remoteLogger.error("Network", "WIFI_DISCONNECTED");
+        // Avoid duplicate WLAN disconnect logging through explicit and Serial bridge paths.
     }
     wifiWasConnected = wifiConnected;
     _remoteLogger.update(_sensorConfigService.get());

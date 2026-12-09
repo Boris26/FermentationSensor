@@ -80,5 +80,6 @@ int main() {
         self.assertIn('http://192.168.178.72:9428/insert/jsonline', PAGE)
         self.assertIn("defaults.onclick=()=>fill(defaults)", PAGE)
         self.assertIn("fetch('/api/config'", PAGE)
+        self.assertIn("extendedRemoteLogging", PAGE)
 
 if __name__ == '__main__': unittest.main()

@@ -3,6 +3,7 @@
 #include "app/MeasurementTransport.h"
 #include "network/MeasurementOutbox.h"
 #include "network/ServerClient.h"
+#include "network/SerialLogger.h"
 #include "sensors/PressureSensor.h"
 
 namespace
@@ -69,7 +70,13 @@ bool MeasurementTransport::lastTemperatureIsEquivalent(
     return _outbox.backIsEquivalentTemperature(beer, ambient);
 }
 
-void MeasurementTransport::sendRequestedTemperature(const String& requestId, float beer, float ambient)
+void MeasurementTransport::sendRequestedTemperature(
+    const String& requestId,
+    float beer,
+    bool beerValid,
+    float ambient,
+    bool ambientValid
+)
 {
     OutboxEntry measurement = {};
     if (!_sequenceSource.next(measurement.sequence)) {
@@ -79,7 +86,12 @@ void MeasurementTransport::sendRequestedTemperature(const String& requestId, flo
     measurement.type = MeasurementType::TEMPERATURE;
     measurement.capturedAtMs = static_cast<uint32_t>(millis());
     measurement.payload.temperature = {
-        beer, ambient, _pressureSensor.getPressurePa(), _pressureSensor.isAvailable()
+        beerValid ? beer : 0.0f,
+        ambientValid ? ambient : 0.0f,
+        _pressureSensor.getPressurePa(),
+        _pressureSensor.isAvailable(),
+        beerValid,
+        ambientValid
     };
     // Delivery belongs to this socket session and has no outbox retry.
     _serverClient.sendMeasurement(measurement, measurement.capturedAtMs, requestId);

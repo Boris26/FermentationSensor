@@ -1,4 +1,5 @@
 #include "sensors/PressureSensor.h"
+#include "network/SerialLogger.h"
 
 #include <Arduino.h>
 #include <Wire.h>

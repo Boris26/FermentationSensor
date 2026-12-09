@@ -1,3 +1,4 @@
+#include "network/SerialLogger.h"
 #include "storage/FlashStorage.h"
 
 #include <cstring>

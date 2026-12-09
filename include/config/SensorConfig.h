@@ -8,6 +8,7 @@ struct SensorConfig {
     static constexpr bool DEFAULT_EVENT_DIAGNOSTICS = true;
     static constexpr bool DEFAULT_RAW_PRESSURE_DIAGNOSTICS = false;
     static constexpr bool DEFAULT_REMOTE_LOGGING_ENABLED = true;
+    static constexpr bool DEFAULT_EXTENDED_REMOTE_LOGGING = false;
     static constexpr size_t REMOTE_LOGGING_URL_LENGTH = 192;
     static constexpr char DEFAULT_REMOTE_LOGGING_URL[] = "http://192.168.178.72:9428/insert/jsonline";
     static constexpr uint32_t DEFAULT_SAMPLE_INTERVAL_MS = 100;
@@ -35,6 +36,7 @@ struct SensorConfig {
     uint32_t bubbleActivityWindowMs;
     float temperatureSendDeltaC;
     bool remoteLoggingEnabled;
+    bool extendedRemoteLogging;
     char remoteLoggingUrl[REMOTE_LOGGING_URL_LENGTH];
 
     static SensorConfig defaults();

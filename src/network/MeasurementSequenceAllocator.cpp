@@ -1,4 +1,5 @@
 #include "network/MeasurementSequenceAllocator.h"
+#include "network/SerialLogger.h"
 
 #ifdef ARDUINO
 #include <Arduino.h>

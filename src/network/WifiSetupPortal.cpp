@@ -1,4 +1,5 @@
 #include "network/WifiSetupPortal.h"
+#include "network/SerialLogger.h"
 
 WifiSetupPortal::WifiSetupPortal(WifiCredentialStore& credentialStore)
     : _server(80), _credentialStore(credentialStore)

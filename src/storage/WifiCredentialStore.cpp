@@ -1,4 +1,5 @@
 #include "storage/WifiCredentialStore.h"
+#include "network/SerialLogger.h"
 
 #include <Arduino.h>
 

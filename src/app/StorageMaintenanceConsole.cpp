@@ -3,6 +3,7 @@
 
 #include "app/StorageMaintenanceConsole.h"
 #include "storage/StorageMaintenance.h"
+#include "network/SerialLogger.h"
 
 constexpr char StorageMaintenanceConsole::COMMAND[];
 

@@ -35,6 +35,7 @@ void RemoteLogger::begin(const SensorConfig& config)
 void RemoteLogger::configure(const SensorConfig& config)
 {
     _enabled = config.remoteLoggingEnabled;
+    _extendedLogging = config.extendedRemoteLogging;
     if (_url == String(config.remoteLoggingUrl)) return;
     _url = config.remoteLoggingUrl;
     parseUrl();
@@ -125,6 +126,21 @@ void RemoteLogger::onWifiConnected()
     }
 }
 
+void RemoteLogger::debug(const char* component, const char* message)
+{
+    enqueue("DEBUG", component, message);
+}
+
+void RemoteLogger::info(const char* component, const char* message)
+{
+    enqueue("INFO", component, message);
+}
+
+void RemoteLogger::warning(const char* component, const char* message)
+{
+    enqueue("WARNING", component, message);
+}
+
 void RemoteLogger::error(const char* component, const char* message)
 {
     enqueue("ERROR", component, message);
@@ -135,14 +151,14 @@ void RemoteLogger::critical(const char* component, const char* message)
     enqueue("CRITICAL", component, message);
 }
 
+void RemoteLogger::debugSerialLine(const char* component, const char* message)
+{
+    if (_extendedLogging) enqueue("DEBUG", component, message);
+}
+
 void RemoteLogger::enqueue(const char* level, const char* component, const char* message)
 {
     if (!_enabled || level == nullptr || component == nullptr || message == nullptr) return;
-
-    String key = String(level) + "|" + component + "|" + message;
-    if (key == _lastErrorKey && millis() - _lastErrorAtMs < ERROR_COOLDOWN_MS) return;
-    _lastErrorKey = key;
-    _lastErrorAtMs = millis();
 
     if (_queueSize >= QUEUE_CAPACITY) {
         _queue[_queueHead] = Entry();

@@ -62,6 +62,30 @@ Die Firmware reicht die Antwort als vollständigen WebSocket-Frame mit einem nic
 TCP-Schreibvorgang ein. Kann der Socket den Frame wegen Rückstau nicht aufnehmen, beendet der
 Gateway-Timeout den Auftrag.
 
+### Eigenständige Temperaturanforderung
+
+Nach erfolgreicher Gateway-Registrierung akzeptiert der Sensor:
+
+```json
+{"type":"REQUEST_TEMPERATURE_MEASUREMENT","requestId":"<UUID>"}
+```
+
+Eine `beerId` und eine aktive Bierzuordnung sind nicht erforderlich. Die Anforderung funktioniert unabhängig vom Messzustand `IDLE`, `RUNNING` oder `PAUSED`; sie ändert keine MeasurementSession, Druckmessung, Blasenerkennung, automatische Messintervalle oder Sensorzuordnungen. Während einer laufenden Anforderung wird jede weitere Anforderung mit `SENSOR_BUSY` abgewiesen.
+
+Bei mindestens einem gültigen Temperaturfühler antwortet der Sensor mit dem bestehenden Format und zusätzlicher `requestId`-Korrelation:
+
+```json
+{"type":"TEMPERATURE_MEASUREMENT","deviceId":"<UUID>","requestId":"<UUID>","sequence":123,"beerTemperature":18.2,"ambientTemperature":21.1}
+```
+
+Ist nur ein Sensor gültig, enthält der andere Sensorwert `null`. Sind beide Sensorwerte ungültig oder nicht verfügbar, antwortet der Sensor:
+
+```json
+{"type":"TEMPERATURE_MEASUREMENT_FAILED","deviceId":"<UUID>","requestId":"<UUID>","error":"TEMPERATURE_READ_FAILED"}
+```
+
+Weitere mögliche Fehlercodes sind `SENSOR_BUSY`, `MEASUREMENT_UNAVAILABLE` und der bestehende Timeout-/Verbindungsabbruchpfad ohne nachträgliche Antwort. Das Gateway muss daher `requestId` korrelieren und `null` als nicht verfügbaren Temperaturwert behandeln. Eine `beerId` darf in der Anforderung nicht mehr vorausgesetzt werden.
+
 ## Persistenz
 
 `FlashStorage` verwendet `Preferences` und damit den nativen ESP32-NVS-Namespace `fermsensor`. Kurze fachliche Schlüssel bleiben lesbar; die drei zu langen Schlüssel werden explizit und kollisionsfrei auf dokumentierte NVS-Schlüssel abgebildet. Factory Reset löscht ausschließlich diesen Namespace. Es gibt keine Migration von früheren Geräten.
@@ -73,3 +97,7 @@ Weitere Details: [Konfiguration](docs/configuration.md), [NVS-Speicher](docs/sto
 ## Hardwaretests
 
 Ohne echte Hardware lassen sich Build und Hosttests prüfen. Auf einem Nano ESP32 müssen zusätzlich USB-Upload/CDC, SoftAP und Station-Verbindung, DNS-SD/WebSocket gegen das reale Gateway, RSSI/BSSID/Kanal, NVS über Power-Cycles, beide DS18B20, LWLP5000-I2C, Button sowie alle drei externen LEDs geprüft werden.
+
+## Zentrales VictoriaLogs-Logging
+
+Remote Logging sendet `ERROR`, `WARNING`, `CRITICAL`, Verbindungs- und Neustartmeldungen direkt an VictoriaLogs. Das erweiterte Logging kann über die Konfigurationsoberfläche aktiviert werden; dann werden vollständige Serial-Zeilen zusätzlich als `DEBUG` übertragen. Serielle Ausgaben bleiben unverändert auf der Konsole erhalten. Passwort-, WLAN-SSID-, Credential-, Token- und Secret-Zeilen werden redigiert. Fehler werden nicht dedupliziert oder künstlich begrenzt.

@@ -22,6 +22,7 @@ SensorConfig SensorConfig::defaults()
     c.bubbleActivityWindowMs = DEFAULT_ACTIVITY_WINDOW_MS;
     c.temperatureSendDeltaC = DEFAULT_TEMPERATURE_SEND_DELTA_C;
     c.remoteLoggingEnabled = DEFAULT_REMOTE_LOGGING_ENABLED;
+    c.extendedRemoteLogging = DEFAULT_EXTENDED_REMOTE_LOGGING;
     strncpy(c.remoteLoggingUrl, DEFAULT_REMOTE_LOGGING_URL, sizeof(c.remoteLoggingUrl) - 1);
     c.remoteLoggingUrl[sizeof(c.remoteLoggingUrl) - 1] = '\0';
     return c;
@@ -61,5 +62,6 @@ bool SensorConfig::operator==(const SensorConfig& other) const
         bubbleActivityWindowMs == other.bubbleActivityWindowMs &&
         temperatureSendDeltaC == other.temperatureSendDeltaC &&
         remoteLoggingEnabled == other.remoteLoggingEnabled &&
+        extendedRemoteLogging == other.extendedRemoteLogging &&
         std::strcmp(remoteLoggingUrl, other.remoteLoggingUrl) == 0;
 }

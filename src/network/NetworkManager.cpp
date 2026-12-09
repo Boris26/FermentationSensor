@@ -1,4 +1,5 @@
 #include "network/NetworkManager.h"
+#include "network/SerialLogger.h"
 
 #include <WiFi.h>
 #include <cstring>

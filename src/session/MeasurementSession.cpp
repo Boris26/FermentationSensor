@@ -1,4 +1,5 @@
 #include "session/MeasurementSession.h"
+#include "network/SerialLogger.h"
 
 #include <Arduino.h>
 

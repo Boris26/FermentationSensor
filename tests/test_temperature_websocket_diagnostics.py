@@ -10,6 +10,7 @@ CLIENT = (ROOT / "src/network/ServerClient.cpp").read_text()
 COORDINATOR = (ROOT / "src/app/SensorSessionCoordinator.cpp").read_text()
 LOGGER_H = (ROOT / "include/network/RemoteLogger.h").read_text()
 LOGGER = (ROOT / "src/network/RemoteLogger.cpp").read_text()
+SERIAL = (ROOT / "src/network/SerialLogger.cpp").read_text()
 
 
 class TemperatureWebSocketDiagnosticsTests(unittest.TestCase):
@@ -35,6 +36,18 @@ class TemperatureWebSocketDiagnosticsTests(unittest.TestCase):
         self.assertIn("BEER", COORDINATOR)
         self.assertIn("_ambientDiagnosticUpdatePending", TEMP_H)
         self.assertIn("_beerDiagnosticUpdatePending", TEMP_H)
+
+    def test_extended_serial_logging_is_debug_only_and_redacted(self):
+        self.assertIn("debugSerialLine", LOGGER)
+        self.assertIn("extendedLogging", LOGGER)
+        self.assertIn("REDACTED_SENSITIVE_SERIAL_LINE", SERIAL)
+        self.assertIn("password", SERIAL)
+        self.assertIn("ssid", SERIAL)
+        self.assertIn("token", SERIAL)
+
+    def test_recurring_logs_are_not_deduplicated(self):
+        self.assertNotIn("ERROR_COOLDOWN", LOGGER)
+        self.assertNotIn("_lastErrorKey", LOGGER)
 
 
 if __name__ == "__main__":

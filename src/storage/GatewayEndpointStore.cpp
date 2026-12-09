@@ -1,4 +1,5 @@
 #include "storage/GatewayEndpointStore.h"
+#include "network/SerialLogger.h"
 
 #include <cstring>
 

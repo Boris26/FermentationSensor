@@ -52,6 +52,7 @@ bool parseConfig(const String& json, SensorConfig& c, String& error)
     if (!readNumber(json,"version",version) || version != 1) BAD("version must be 1");
     if (!readBool(json,"events",c.eventDiagnosticsEnabled) || !readBool(json,"rawPressure",c.rawPressureDiagnosticsEnabled)) BAD("diagnostics values must be JSON booleans");
     if (!readBool(json,"remoteLoggingEnabled",c.remoteLoggingEnabled)) BAD("remoteLoggingEnabled must be a JSON boolean");
+    if (!readBool(json,"extendedRemoteLogging",c.extendedRemoteLogging)) BAD("extendedRemoteLogging must be a JSON boolean");
     int urlStart; if (!valueStart(json,"remoteLoggingUrl",urlStart) || urlStart >= static_cast<int>(json.length()) || json[urlStart] != '"') BAD("remoteLoggingUrl missing or invalid");
     int urlEnd = json.indexOf('"', urlStart + 1);
     if (urlEnd < 0 || urlEnd - urlStart - 1 >= static_cast<int>(SensorConfig::REMOTE_LOGGING_URL_LENGTH)) BAD("remoteLoggingUrl too long");
@@ -80,7 +81,8 @@ String configJson(const SensorConfig& c)
     s += "},\"temperature\":{\"sendDeltaC\":" + String(c.temperatureSendDeltaC,6);
     s += "},\"remoteLogging\":{\"enabled\":";
     s += c.remoteLoggingEnabled ? "true" : "false";
-    s += ",\"url\":\"" + jsonEscape(c.remoteLoggingUrl) + "\"}";
+    s += ",\"url\":\"" + jsonEscape(c.remoteLoggingUrl) + "\"";
+    s += ",\"extended\":" + String(c.extendedRemoteLogging ? "true" : "false") + "}";
     s += "}";
     return s;
 }

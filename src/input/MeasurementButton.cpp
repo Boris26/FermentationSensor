@@ -1,4 +1,5 @@
 #include "input/MeasurementButton.h"
+#include "network/SerialLogger.h"
 
 MeasurementButton::MeasurementButton(uint8_t pin)
     : _pin(pin)
