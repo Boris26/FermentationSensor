@@ -41,6 +41,8 @@ bool MeasurementOutbox::enqueueTemperature(
     entry.payload.temperature.ambientTemperature = ambientTemperature;
     entry.payload.temperature.pressureAvailable = pressureAvailable;
     entry.payload.temperature.pressurePa = pressurePa;
+    entry.payload.temperature.beerTemperatureValid = true;
+    entry.payload.temperature.ambientTemperatureValid = true;
     return enqueue(entry);
 }
 

@@ -8,6 +8,43 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RequestedTemperatureTests(unittest.TestCase):
+    def test_request_contract_is_registered_without_beer_or_session_dependencies(self):
+        client = (ROOT / "src/network/ServerClient.cpp").read_text()
+        coordinator = (ROOT / "src/app/SensorSessionCoordinator.cpp").read_text()
+
+        request = client[client.index('if (type == "REQUEST_TEMPERATURE_MEASUREMENT")'):]
+        request = request[:request.index("        return;", request.index("requestId"))]
+        self.assertIn('parseStringField(message, "requestId", requestId)', request)
+        self.assertNotIn('"beerId"', request)
+        self.assertNotIn("finishedBeerId", request)
+        self.assertIn("SENSOR_BUSY", request)
+
+        handle = coordinator[coordinator.index("void SensorSessionCoordinator::handleTemperatureRequest"):
+                              coordinator.index("void SensorSessionCoordinator::updateInput")]
+        self.assertNotIn("isRunning", handle)
+        self.assertNotIn("finishedBeerId", handle)
+        self.assertNotIn("MONITORING_INACTIVE", handle)
+        self.assertIn("TEMPERATURE_REQUEST_LIFETIME_MS", handle)
+        self.assertIn("isRegistered", handle)
+
+    def test_partial_results_and_none_values_have_explicit_contract(self):
+        transport = (ROOT / "src/app/MeasurementTransport.cpp").read_text()
+        sender = (ROOT / "src/network/ServerClient.cpp").read_text()
+        sender = sender[sender.index("bool ServerClient::sendMeasurement("):]
+        payload = (ROOT / "include/network/MeasurementOutbox.h").read_text()
+
+        self.assertIn("beerValid", transport)
+        self.assertIn("ambientValid", transport)
+        self.assertIn("beerTemperatureValid", payload)
+        self.assertIn("ambientTemperatureValid", payload)
+        self.assertIn('message += "null"', sender)
+
+    def test_session_reset_does_not_cancel_requested_temperature(self):
+        coordinator = (ROOT / "src/app/SensorSessionCoordinator.cpp").read_text()
+        reset = coordinator[coordinator.index("void SensorSessionCoordinator::resetSessionRuntime"):] 
+        self.assertNotIn("MONITORING_INACTIVE", reset)
+        self.assertNotIn("cancelImmediateMeasurementRequest", reset)
+
     def test_real_temperature_routine_serializes_conversions_and_preserves_automatic_schedule(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
@@ -42,6 +79,8 @@ public:
     TemperatureSensorId loadBeerSensor() const { return TemperatureSensorId{{2}}; }
     bool saveAmbientSensor(const TemperatureSensorId&) { return true; }
     bool saveBeerSensor(const TemperatureSensorId&) { return true; }
+    bool clearAmbientSensor() { return true; }
+    bool clearBeerSensor() { return true; }
 };
 """)
             (path / "DallasTemperature.h").write_text("""
@@ -120,21 +159,21 @@ int main() {
     assert(sensor.isLastMeasurementValid());
 
     nowMs = 59900;
-    assert(!sensor.update(true));
+    assert(!sensor.update(false));
     assert(!sensor.isConversionInProgress());
-    nowMs = 60000;
-    assert(!sensor.update(true));
+    nowMs = 61500;
+    assert(!sensor.update(false));
     assert(sensor.isConversionInProgress());
     assert(!sensor.isOnDemandConversion());
     assert(conversions == 4);
 
     // A session start during a conversion discards the old value and waits
     // for the bus before starting the required fresh automatic conversion.
-    nowMs = 60100;
+    nowMs = 61600;
     sensor.requestImmediateMeasurement();
     assert(!sensor.update(true));
     assert(conversions == 4);
-    nowMs = 60750;
+    nowMs = 62250;
     assert(!sensor.update(true));
     assert(!sensor.isConversionInProgress());
     assert(!sensor.update(true));

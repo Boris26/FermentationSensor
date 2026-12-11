@@ -27,7 +27,13 @@ public:
         uint32_t measuredAtMs
     );
     bool lastTemperatureIsEquivalent(float beer, float ambient) const;
-    void sendRequestedTemperature(const String& requestId, float beer, float ambient);
+    void sendRequestedTemperature(
+        const String& requestId,
+        float beer,
+        bool beerValid,
+        float ambient,
+        bool ambientValid
+    );
     void resetRuntimeState();
 
 private:

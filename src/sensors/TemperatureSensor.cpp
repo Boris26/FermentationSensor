@@ -121,6 +121,14 @@ void TemperatureSensor::begin()
 
     _ambientMeasurementValid = false;
     _beerMeasurementValid = false;
+    _ambientDiagnosticInitialized = false;
+    _beerDiagnosticInitialized = false;
+    _ambientDiagnosticFailed = false;
+    _beerDiagnosticFailed = false;
+    _ambientDiagnosticError = nullptr;
+    _beerDiagnosticError = nullptr;
+    _ambientDiagnosticUpdatePending = false;
+    _beerDiagnosticUpdatePending = false;
     _measurementAttempted = false;
     _lastMeasurementValid = false;
     _immediateMeasurementRequested = true;
@@ -133,22 +141,21 @@ bool TemperatureSensor::update(bool onDemandRequested)
 
     if (!_conversionInProgress) {
         const unsigned long elapsedMs = now - _lastMeasurementMs;
-        const bool automaticDue = _immediateMeasurementRequested || elapsedMs >= TEMPERATURE_INTERVAL_MS;
-        // Allow for OneWire setup and loop time before the next automatic conversion.
-        if (!automaticDue && (!onDemandRequested ||
-                TEMPERATURE_INTERVAL_MS - elapsedMs < AUTOMATIC_CONVERSION_GUARD_MS)) {
-            return false;
+        const bool automaticDue = !onDemandRequested &&
+            (_immediateMeasurementRequested || elapsedMs >= TEMPERATURE_INTERVAL_MS);
+
+        if (!automaticDue && !onDemandRequested) {
+            if (TEMPERATURE_INTERVAL_MS - elapsedMs < AUTOMATIC_CONVERSION_GUARD_MS) return false;
         }
 
-        _conversionOnDemand = !automaticDue;
-        if (automaticDue) _lastMeasurementMs = now;
+        _conversionOnDemand = onDemandRequested;
+        if (automaticDue || !onDemandRequested) _lastMeasurementMs = now;
         _conversionTimeMs = getConversionTimeMs();
         _conversionInProgress = true;
         _immediateMeasurementRequested = false;
 
         _sensors.requestTemperatures();
         _conversionStartedMs = millis();
-
         return false;
     }
 
@@ -175,6 +182,13 @@ bool TemperatureSensor::update(bool onDemandRequested)
     bool beerMeasurementReceived =
         false;
 
+    bool ambientSensorFound =
+        false;
+
+    bool beerSensorFound =
+        false;
+
+
     _ambientMeasurementValid = false;
     _beerMeasurementValid = false;
 
@@ -193,6 +207,7 @@ bool TemperatureSensor::update(bool onDemandRequested)
 
 
         if (isAmbientSensor(address)) {
+            ambientSensorFound = true;
             if (temperature == DEVICE_DISCONNECTED_C || !isfinite(temperature)) {
                 Serial.println("Ambient temperature sensor returned an invalid value.");
                 continue;
@@ -203,6 +218,7 @@ bool TemperatureSensor::update(bool onDemandRequested)
             ambientMeasurementReceived = true;
         }
         else if (isBeerSensor(address)) {
+            beerSensorFound = true;
             if (temperature == DEVICE_DISCONNECTED_C || !isfinite(temperature)) {
                 Serial.println("Beer temperature sensor returned an invalid value.");
                 continue;
@@ -219,6 +235,18 @@ bool TemperatureSensor::update(bool onDemandRequested)
         }
     }
 
+    updateTemperatureDiagnostic(
+        _ambientSensorId.isValid(), ambientSensorFound,
+        ambientMeasurementReceived,
+        _ambientDiagnosticInitialized, _ambientDiagnosticFailed,
+        _ambientDiagnosticError, _ambientDiagnosticUpdatePending
+    );
+    updateTemperatureDiagnostic(
+        _beerSensorId.isValid(), beerSensorFound,
+        beerMeasurementReceived,
+        _beerDiagnosticInitialized, _beerDiagnosticFailed,
+        _beerDiagnosticError, _beerDiagnosticUpdatePending
+    );
 
     const bool valid = ambientMeasurementReceived && beerMeasurementReceived;
     if (!_conversionOnDemand) {
@@ -233,7 +261,10 @@ void TemperatureSensor::requestImmediateMeasurement()
 {
     // A conversion which started before the session transition must not
     // provide its cached result as the session's initial measurement.
-    _discardConversion = _conversionInProgress;
+    // A separate on-demand conversion must not be discarded by session state.
+    if (!_conversionOnDemand) {
+        _discardConversion = _conversionInProgress;
+    }
     _immediateMeasurementRequested = true;
 }
 
@@ -460,6 +491,14 @@ void TemperatureSensor::refresh()
     _lastMeasurementValid = false;
     _ambientMeasurementValid = false;
     _beerMeasurementValid = false;
+    _ambientDiagnosticInitialized = false;
+    _beerDiagnosticInitialized = false;
+    _ambientDiagnosticFailed = false;
+    _beerDiagnosticFailed = false;
+    _ambientDiagnosticError = nullptr;
+    _beerDiagnosticError = nullptr;
+    _ambientDiagnosticUpdatePending = false;
+    _beerDiagnosticUpdatePending = false;
     _immediateMeasurementRequested = true;
 }
 
@@ -501,4 +540,34 @@ float TemperatureSensor::getBeerTemperature() const
 float TemperatureSensor::getAmbientTemperature() const
 {
     return _ambientTemperature;
+}
+
+void TemperatureSensor::updateTemperatureDiagnostic(
+    bool configured,
+    bool found,
+    bool valid,
+    bool& initialized,
+    bool& failed,
+    const char*& error,
+    bool& updatePending
+)
+{
+    if (!configured) return;
+
+    const bool nowFailed = !found || !valid;
+    const char* nowError = !found ? "SENSOR_NOT_FOUND" : "INVALID_MEASUREMENT";
+
+    if (!initialized) {
+        initialized = true;
+        failed = nowFailed;
+        error = nowFailed ? nowError : nullptr;
+        if (nowFailed) updatePending = true;
+        return;
+    }
+
+    if (failed == nowFailed) return;
+
+    failed = nowFailed;
+    error = nowFailed ? nowError : nullptr;
+    updatePending = true;
 }

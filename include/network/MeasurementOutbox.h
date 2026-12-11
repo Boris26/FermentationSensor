@@ -24,6 +24,8 @@ struct TemperatureMeasurementPayload
     float ambientTemperature;
     float pressurePa;
     bool pressureAvailable;
+    bool beerTemperatureValid;
+    bool ambientTemperatureValid;
 };
 
 struct BubbleActivityPayload

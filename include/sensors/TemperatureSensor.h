@@ -45,6 +45,15 @@ public:
     bool isBeerSensorConnected() const;
     unsigned long getLastBusScanMs() const { return _lastBusScanMs; }
 
+    bool hasAmbientDiagnosticUpdate() const { return _ambientDiagnosticUpdatePending; }
+    bool hasBeerDiagnosticUpdate() const { return _beerDiagnosticUpdatePending; }
+    bool isAmbientDiagnosticFailed() const { return _ambientDiagnosticFailed; }
+    bool isBeerDiagnosticFailed() const { return _beerDiagnosticFailed; }
+    const char* getAmbientDiagnosticError() const { return _ambientDiagnosticError; }
+    const char* getBeerDiagnosticError() const { return _beerDiagnosticError; }
+    void acknowledgeAmbientDiagnosticUpdate() { _ambientDiagnosticUpdatePending = false; }
+    void acknowledgeBeerDiagnosticUpdate() { _beerDiagnosticUpdatePending = false; }
+
 private:
     unsigned long getConversionTimeMs();
 
@@ -67,6 +76,16 @@ private:
     bool isSensorConnected(
         const TemperatureSensorId& sensorId
     ) const;
+
+    void updateTemperatureDiagnostic(
+        bool configured,
+        bool found,
+        bool valid,
+        bool& initialized,
+        bool& failed,
+        const char*& error,
+        bool& updatePending
+    );
 
     uint8_t _pin;
 
@@ -98,4 +117,13 @@ private:
 
     bool _ambientMeasurementValid = false;
     bool _beerMeasurementValid = false;
+
+    bool _ambientDiagnosticUpdatePending = false;
+    bool _beerDiagnosticUpdatePending = false;
+    bool _ambientDiagnosticInitialized = false;
+    bool _beerDiagnosticInitialized = false;
+    bool _ambientDiagnosticFailed = false;
+    bool _beerDiagnosticFailed = false;
+    const char* _ambientDiagnosticError = nullptr;
+    const char* _beerDiagnosticError = nullptr;
 };
