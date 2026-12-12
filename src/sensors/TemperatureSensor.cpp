@@ -141,15 +141,18 @@ bool TemperatureSensor::update(bool onDemandRequested)
 
     if (!_conversionInProgress) {
         const unsigned long elapsedMs = now - _lastMeasurementMs;
-        const bool automaticDue = !onDemandRequested &&
-            (_immediateMeasurementRequested || elapsedMs >= TEMPERATURE_INTERVAL_MS);
+        const bool automaticDue =
+            _immediateMeasurementRequested || elapsedMs >= TEMPERATURE_INTERVAL_MS;
 
-        if (!automaticDue && !onDemandRequested) {
+        if (!automaticDue) {
+            if (!onDemandRequested) return false;
+            // Leave room for an immediately upcoming automatic measurement.
+            // Subtraction is safe here because elapsedMs is below the interval.
             if (TEMPERATURE_INTERVAL_MS - elapsedMs < AUTOMATIC_CONVERSION_GUARD_MS) return false;
         }
 
-        _conversionOnDemand = onDemandRequested;
-        if (automaticDue || !onDemandRequested) _lastMeasurementMs = now;
+        _conversionOnDemand = !automaticDue;
+        if (automaticDue) _lastMeasurementMs = now;
         _conversionTimeMs = getConversionTimeMs();
         _conversionInProgress = true;
         _immediateMeasurementRequested = false;
