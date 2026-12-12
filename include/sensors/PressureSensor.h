@@ -25,6 +25,8 @@ public:
     bool hasCompletedBubbleActivityWindow() const;
     const BubbleActivityWindow& completedBubbleActivityWindow() const;
     void acknowledgeCompletedBubbleActivityWindow();
+    uint32_t droppedBubbleActivityWindowCount() const;
+    uint32_t unobservedBubbleActivityWindowCount() const;
 
 private:
     bool _available = false;

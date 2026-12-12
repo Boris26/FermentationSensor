@@ -2,6 +2,13 @@
 
 #include <limits.h>
 
+namespace {
+void addSaturating(uint32_t& counter, unsigned long count)
+{
+    counter += count > UINT32_MAX - counter ? UINT32_MAX - counter : count;
+}
+}
+
 BubbleActivityAggregator::BubbleActivityAggregator(unsigned long windowDurationMs)
     : _windowDurationMs(windowDurationMs)
 {
@@ -33,10 +40,16 @@ void BubbleActivityAggregator::update(unsigned long nowMs)
     unsigned long elapsed = nowMs - _lastUpdateMs;
     _lastUpdateMs = nowMs;
 
-    while (elapsed >= _windowDurationMs - _activeElapsedMs) {
+    if (elapsed >= _windowDurationMs - _activeElapsedMs) {
         const unsigned long remaining = _windowDurationMs - _activeElapsedMs;
         elapsed -= remaining;
         completeWindow(nowMs - elapsed);
+        // No samples/events were recorded in the subsequent skipped intervals.
+        // Advance them arithmetically, without filling the FIFO or looping once
+        // per boundary after a long gap (window duration can be as short as 1 ms).
+        addSaturating(_unobservedWindowCount, elapsed / _windowDurationMs);
+        elapsed %= _windowDurationMs;
+        _currentWindow.startedAtMs = nowMs - elapsed;
     }
     _activeElapsedMs += elapsed;
 }
@@ -58,15 +71,17 @@ void BubbleActivityAggregator::resume(unsigned long nowMs)
 void BubbleActivityAggregator::reset()
 {
     _currentWindow = BubbleActivityWindow();
-    _completedWindow = BubbleActivityWindow();
+    _completedHead = 0;
+    _completedCount = 0;
     _activeElapsedMs = 0;
     _lastUpdateMs = 0;
     _pressureDeltaSum = 0.0f;
     _pressureSampleCount = 0;
     _active = false;
     _paused = true;
-    _hasCompletedWindow = false;
     _completedWindowRevision = 0;
+    _droppedWindowCount = 0;
+    _unobservedWindowCount = 0;
 }
 
 void BubbleActivityAggregator::recordBubble()
@@ -84,16 +99,19 @@ void BubbleActivityAggregator::recordPressureDelta(float pressureDeltaPa)
 
 bool BubbleActivityAggregator::isActive() const { return _active; }
 bool BubbleActivityAggregator::isPaused() const { return _paused; }
-bool BubbleActivityAggregator::hasCompletedWindow() const { return _hasCompletedWindow; }
+bool BubbleActivityAggregator::hasCompletedWindow() const { return _completedCount > 0; }
 
 const BubbleActivityWindow& BubbleActivityAggregator::completedWindow() const
 {
-    return _completedWindow;
+    return _completedWindows[_completedHead];
 }
 
 void BubbleActivityAggregator::acknowledgeCompletedWindow()
 {
-    _hasCompletedWindow = false;
+    if (_completedCount == 0) return;
+    _completedHead = (_completedHead + 1) % COMPLETED_WINDOW_CAPACITY;
+    --_completedCount;
+    ++_completedWindowRevision;
 }
 
 uint32_t BubbleActivityAggregator::completedWindowRevision() const
@@ -101,17 +119,27 @@ uint32_t BubbleActivityAggregator::completedWindowRevision() const
     return _completedWindowRevision;
 }
 
+uint32_t BubbleActivityAggregator::droppedWindowCount() const { return _droppedWindowCount; }
+uint32_t BubbleActivityAggregator::unobservedWindowCount() const { return _unobservedWindowCount; }
+
 void BubbleActivityAggregator::completeWindow(unsigned long nextWindowStartedAtMs)
 {
-    _completedWindow = _currentWindow;
-    _completedWindow.pressureSampleCount = _pressureSampleCount;
-    if (_pressureSampleCount > 0) {
-        _completedWindow.averagePressureDeltaPa =
+    if (_pressureSampleCount == 0) {
+        addSaturating(_unobservedWindowCount, 1);
+    } else if (_completedCount == COMPLETED_WINDOW_CAPACITY) {
+        // Keep the oldest unacknowledged measurements intact under backpressure.
+        addSaturating(_droppedWindowCount, 1);
+    } else {
+        const uint8_t tail = (_completedHead + _completedCount) % COMPLETED_WINDOW_CAPACITY;
+        BubbleActivityWindow& completed = _completedWindows[tail];
+        completed = _currentWindow;
+        completed.pressureSampleCount = _pressureSampleCount;
+        completed.averagePressureDeltaPa =
             _pressureDeltaSum / static_cast<float>(_pressureSampleCount);
+        completed.completedAtMs = nextWindowStartedAtMs;
+        if (_completedCount == 0) ++_completedWindowRevision;
+        ++_completedCount;
     }
-    _completedWindow.completedAtMs = nextWindowStartedAtMs;
-    _hasCompletedWindow = true;
-    ++_completedWindowRevision;
     _currentWindow = BubbleActivityWindow();
     _currentWindow.startedAtMs = nextWindowStartedAtMs;
     _currentWindow.durationMs = _windowDurationMs;

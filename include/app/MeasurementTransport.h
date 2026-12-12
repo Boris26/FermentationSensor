@@ -44,4 +44,6 @@ private:
     MeasurementOutbox& _outbox;
     PressureSensor& _pressureSensor;
     MeasurementSequenceSource& _sequenceSource;
+    uint32_t _reportedBubbleWindowDrops = 0;
+    uint32_t _reportedUnobservedWindows = 0;
 };

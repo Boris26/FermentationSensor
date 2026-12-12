@@ -112,18 +112,16 @@ class BubbleActivityAggregatorTests(unittest.TestCase):
                 assert(closeTo(paused.averagePressureDeltaPa, 3.0f));
                 windows.acknowledgeCompletedWindow();
 
-                // A fixed single slot is deterministic: latest completed wins.
+                // Intervals without pressure observations are not measured zeroes.
                 windows.update(441000);
-                assert(windows.hasCompletedWindow());
-                BubbleActivityWindow latest = windows.completedWindow();
-                assert(latest.startedAtMs == 381000);
-                assert(latest.bubbleCount == 0);
-                assert(latest.pressureSampleCount == 0);
+                assert(!windows.hasCompletedWindow());
+                assert(windows.unobservedWindowCount() == 2);
                 windows.acknowledgeCompletedWindow();
 
                 // Unsigned subtraction preserves elapsed-time behaviour over wrap.
                 BubbleActivityAggregator wrapping(100);
                 wrapping.start(~0UL - 49UL);
+                wrapping.recordPressureDelta(0.0f);
                 wrapping.update(50UL);
                 assert(wrapping.hasCompletedWindow());
 

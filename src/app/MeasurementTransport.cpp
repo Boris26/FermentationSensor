@@ -100,6 +100,8 @@ void MeasurementTransport::sendRequestedTemperature(
 void MeasurementTransport::resetRuntimeState()
 {
     _outbox.resetRuntimeState();
+    _reportedBubbleWindowDrops = 0;
+    _reportedUnobservedWindows = 0;
 }
 
 void MeasurementTransport::update(bool sequenceReady)
@@ -117,7 +119,23 @@ void MeasurementTransport::update(bool sequenceReady)
         }
     }
 
-    if (sequenceReady && _pressureSensor.hasCompletedBubbleActivityWindow()) {
+    const uint32_t droppedWindows = _pressureSensor.droppedBubbleActivityWindowCount();
+    if (droppedWindows != _reportedBubbleWindowDrops) {
+        Serial.print("BUBBLE_WINDOW_OVERFLOW,");
+        Serial.println(droppedWindows);
+        _reportedBubbleWindowDrops = droppedWindows;
+    }
+    const uint32_t unobservedWindows = _pressureSensor.unobservedBubbleActivityWindowCount();
+    if (unobservedWindows != _reportedUnobservedWindows) {
+        Serial.print("BUBBLE_WINDOW_UNOBSERVED,");
+        Serial.println(unobservedWindows);
+        _reportedUnobservedWindows = unobservedWindows;
+    }
+
+    // Apply backpressure instead of evicting an outbox entry for each window.
+    // The aggregator retains ownership until enqueue has actually succeeded.
+    while (sequenceReady && !_outbox.full() &&
+           _pressureSensor.hasCompletedBubbleActivityWindow()) {
         const uint32_t previousDroppedCount = _outbox.droppedCount();
         if (_outbox.enqueueBubbleActivity(
             _pressureSensor.completedBubbleActivityWindow()
@@ -125,7 +143,7 @@ void MeasurementTransport::update(bool sequenceReady)
             _pressureSensor.acknowledgeCompletedBubbleActivityWindow();
             printOverflowIfChanged(previousDroppedCount);
             printBuffered();
-        }
+        } else break;
     }
 
     const bool connected = _serverClient.isConnected();

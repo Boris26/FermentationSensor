@@ -258,3 +258,13 @@ void PressureSensor::acknowledgeCompletedBubbleActivityWindow()
 {
     _bubbleActivityAggregator.acknowledgeCompletedWindow();
 }
+
+uint32_t PressureSensor::droppedBubbleActivityWindowCount() const
+{
+    return _bubbleActivityAggregator.droppedWindowCount();
+}
+
+uint32_t PressureSensor::unobservedBubbleActivityWindowCount() const
+{
+    return _bubbleActivityAggregator.unobservedWindowCount();
+}
