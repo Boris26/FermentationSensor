@@ -33,6 +33,10 @@ private:
     void configure(const SensorConfig& config);
     void enqueue(const char* level, const char* component, const char* message);
     void startRequest();
+    void advanceRequest();
+    void finishRequest(bool success);
+    struct DnsLookup;
+    static void resolveHost(void* argument);
     void parseUrl();
     String escapeJson(const String& value) const;
     String utcTime() const;
@@ -43,6 +47,12 @@ private:
     bool _extendedLogging = false;
     bool _requestActive = false;
     unsigned long _requestStartedMs = 0;
+    unsigned long _retryStartedMs = 0;
+    bool _retryPending = false;
+    bool _requestConnected = false;
+    bool _responseReceived = false;
+    size_t _writeOffset = 0;
+    DnsLookup* _dnsLookup = nullptr;
     String _host;
     uint16_t _port = 9428;
     String _path;
