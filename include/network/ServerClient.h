@@ -7,6 +7,7 @@
 #include "device/DeviceIdentity.h"
 #include "network/GatewayEndpoint.h"
 #include "network/MeasurementOutbox.h"
+#include "control/TemperatureControlState.h"
 
 enum class MeasurementState;
 
@@ -51,6 +52,8 @@ public:
     bool assignFinishedBeerContext(const String& beerId);
     bool sendAssignMeasurementAck(const String& beerId);
     bool takeTemperatureRequest(String& requestId);
+    bool takeTemperatureControlState(TemperatureControlState& state);
+    void clearTemperatureControlState();
     bool sendTemperatureRequestSupport();
     bool sendTemperatureRequestError(const String& requestId, const char* error);
     void clearFinishedBeerContext();
@@ -110,6 +113,8 @@ private:
         String& value
     ) const;
 
+    bool parseTemperatureControlState(const String& message, TemperatureControlState& state) const;
+
 
     DeviceIdentity& _deviceIdentity;
 
@@ -161,4 +166,9 @@ private:
 
     static constexpr size_t
         MAX_WEBSOCKET_MESSAGE_SIZE = WS_TX_BUFFER_SIZE;
+
+    bool _hasPendingTemperatureControlState = false;
+    TemperatureControlState _pendingTemperatureControlState;
+    uint32_t _latestTemperatureControlSequence = 0;
+    bool _hasTemperatureControlSequence = false;
 };

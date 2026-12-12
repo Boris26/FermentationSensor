@@ -4,13 +4,15 @@
 
 class PressureSensor;
 class TemperatureTransmissionPolicy;
+class TemperatureController;
 
 class RuntimeSensorConfigTarget : public SensorConfigTarget
 {
 public:
     RuntimeSensorConfigTarget(
         PressureSensor& pressureSensor,
-        TemperatureTransmissionPolicy& temperatureTransmissionPolicy
+        TemperatureTransmissionPolicy& temperatureTransmissionPolicy,
+        TemperatureController& temperatureController
     );
 
     void applySensorConfig(const SensorConfig& config) override;
@@ -18,4 +20,5 @@ public:
 private:
     PressureSensor& _pressureSensor;
     TemperatureTransmissionPolicy& _temperatureTransmissionPolicy;
+    TemperatureController& _temperatureController;
 };

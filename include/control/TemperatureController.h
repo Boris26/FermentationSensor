@@ -1,0 +1,53 @@
+#pragma once
+
+#include <stdint.h>
+#include "control/IHeatingActuator.h"
+#include "control/TemperatureControlState.h"
+#include "config/SensorConfig.h"
+
+enum class HeatingSafetyReason {
+    NONE,
+    NOT_STARTED,
+    CONTROL_DISABLED,
+    TARGET_MISSING,
+    TARGET_INVALID,
+    BEER_TEMPERATURE_MISSING,
+    BEER_TEMPERATURE_INVALID,
+    BEER_TEMPERATURE_STALE,
+    CONTROL_STATE_STALE,
+    GATEWAY_DISCONNECTED,
+    MEASUREMENT_PAUSED,
+    INTERNAL_ERROR
+};
+
+class TemperatureController {
+public:
+    TemperatureController(IHeatingActuator& actuator);
+
+    void begin();
+    void applyConfig(const SensorConfig& config);
+    void setControlState(const TemperatureControlState& state);
+    void clearControlState();
+    void setBeerTemperature(float temperatureC, bool valid, unsigned long receivedAtMs);
+    void update(unsigned long nowMs, bool measurementPaused, bool gatewayConnected);
+
+    bool isHeatingRequested() const { return _heatingRequested; }
+    HeatingSafetyReason getSafetyReason() const { return _safetyReason; }
+
+private:
+    IHeatingActuator& _actuator;
+    SensorConfig _config = SensorConfig::defaults();
+    TemperatureControlState _controlState;
+    bool _hasControlState = false;
+    float _beerTemperatureC = 0.0f;
+    bool _hasBeerTemperature = false;
+    bool _beerTemperatureValid = false;
+    unsigned long _beerTemperatureReceivedAtMs = 0;
+    bool _begun = false;
+    bool _heatingRequested = false;
+    HeatingSafetyReason _safetyReason = HeatingSafetyReason::NOT_STARTED;
+    unsigned long _lastHeatingOnMs = 0;
+    unsigned long _lastHeatingOffMs = 0;
+
+    void applyHeating(bool enabled, unsigned long nowMs);
+};

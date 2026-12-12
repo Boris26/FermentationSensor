@@ -38,6 +38,7 @@ public:
     }
     bool isAmbientLastMeasurementValid() const { return _ambientMeasurementValid; }
     bool isBeerLastMeasurementValid() const { return _beerMeasurementValid; }
+    unsigned long getBeerMeasurementMs() const { return _beerMeasurementMs; }
 
     int getDetectedDeviceCount() const;
     bool getDetectedAddress(int index, DeviceAddress& address) const;
@@ -102,6 +103,7 @@ private:
 
     float _beerTemperature =
         DEVICE_DISCONNECTED_C;
+    unsigned long _beerMeasurementMs = 0;
 
     bool _measurementAttempted = false;
     bool _lastMeasurementValid = false;

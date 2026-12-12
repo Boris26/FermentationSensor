@@ -20,6 +20,8 @@
 #include "network/WifiSetupPortal.h"
 #include "output/ErrorLed.h"
 #include "output/StatusLed.h"
+#include "control/SerialHeatingActuator.h"
+#include "control/TemperatureController.h"
 #include "sensors/PressureSensor.h"
 #include "sensors/TemperatureSensor.h"
 #include "session/MeasurementSession.h"
@@ -57,6 +59,8 @@ private:
     MeasurementSequenceAllocator _measurementSequenceAllocator;
     MeasurementOutbox _measurementOutbox;
     PressureSensor _pressureSensor;
+    SerialHeatingActuator _serialHeatingActuator;
+    TemperatureController _temperatureController;
     RuntimeSensorConfigTarget _runtimeConfigTarget;
     SensorConfigStore _sensorConfigStore;
     SensorConfigService _sensorConfigService;

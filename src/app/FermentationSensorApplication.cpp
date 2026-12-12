@@ -19,7 +19,9 @@ FermentationSensorApplication::FermentationSensorApplication() :
     _measurementSequenceStore(_flashStorage),
     _measurementSequenceAllocator(_measurementSequenceStore),
     _measurementOutbox(MEASUREMENT_ACK_TIMEOUT_MS, _measurementSequenceAllocator),
-    _runtimeConfigTarget(_pressureSensor, _temperaturePolicy),
+    _serialHeatingActuator(),
+    _temperatureController(_serialHeatingActuator),
+    _runtimeConfigTarget(_pressureSensor, _temperaturePolicy, _temperatureController),
     _sensorConfigStore(_flashStorage),
     _sensorConfigService(_sensorConfigStore, _runtimeConfigTarget),
     _temperatureSensorStore(_flashStorage),
@@ -45,7 +47,7 @@ FermentationSensorApplication::FermentationSensorApplication() :
     _sensorSession(
         _temperatureSensor, _pressureSensor, _measurementButton,
         _measurementSession, _temperaturePolicy, _measurementTransport,
-        _statusController, _serverClient, _remoteLogger
+        _statusController, _serverClient, _remoteLogger, _temperatureController
     ),
     _maintenanceConsole(_storageMaintenance)
 {
@@ -71,6 +73,9 @@ void FermentationSensorApplication::begin()
     _sensorConfigStore.begin();
     _sensorConfigService.begin();
     _remoteLogger.begin(_sensorConfigService.get());
+    _serialHeatingActuator.begin();
+    _temperatureController.applyConfig(_sensorConfigService.get());
+    _temperatureController.begin();
     _measurementSequenceStore.begin();
     _measurementSequenceReady = _measurementSequenceAllocator.begin();
     if (!_measurementSequenceReady) {
@@ -124,12 +129,43 @@ void FermentationSensorApplication::update()
     const unsigned long portalMs = millis() - partStart;
     partStart = millis();
     _gatewayConnection.update();
+    TemperatureControlState controlState;
+    if (_serverClient.takeTemperatureControlState(controlState)) {
+        _temperatureController.setControlState(controlState);
+    }
     const unsigned long socketMs = millis() - partStart;
     partStart = millis();
     _configHttpServer.update();
     const unsigned long configServerMs = millis() - partStart;
     partStart = millis();
     _sensorSession.updateMeasurements(_measurementSequenceReady);
+    _temperatureController.setBeerTemperature(
+        _temperatureSensor.getBeerTemperature(),
+        _temperatureSensor.isBeerLastMeasurementValid(),
+        _temperatureSensor.getBeerMeasurementMs()
+    );
+    const bool paused = !_measurementSession.isRunning();
+    _temperatureController.update(
+        millis(), paused,
+        _serverClient.isConnected() && _serverClient.isRegistered()
+    );
+    static bool lastLoggedHeating = false;
+    static HeatingSafetyReason lastLoggedReason = HeatingSafetyReason::NOT_STARTED;
+    const bool currentHeating = _temperatureController.isHeatingRequested();
+    const HeatingSafetyReason reason = _temperatureController.getSafetyReason();
+    if (currentHeating != lastLoggedHeating) {
+        if (currentHeating) _remoteLogger.info("Heating", "[SHADOW] Heizung EIN - Regelanforderung aktiv");
+        else _remoteLogger.info("Heating", "[SHADOW] Heizung AUS - Regelanforderung beendet");
+        lastLoggedHeating = currentHeating;
+    }
+    if (reason != lastLoggedReason) {
+        if (reason != HeatingSafetyReason::NONE) {
+            _remoteLogger.warning("Heating", "[SHADOW] Sicherheitsabschaltung / Regelbedingungen ungueltig");
+        } else if (lastLoggedReason != HeatingSafetyReason::NOT_STARTED) {
+            _remoteLogger.info("Heating", "[SHADOW] Gueltige Regelbedingungen wiederhergestellt");
+        }
+        lastLoggedReason = reason;
+    }
     const unsigned long temperatureMs = millis() - partStart;
     partStart = millis();
     _statusController.update(

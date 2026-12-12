@@ -64,8 +64,12 @@ bool parseConfig(const String& json, SensorConfig& c, String& error)
 #define FLOAT_FIELD(key, member) if (!readNumber(json,key,number)) BAD(key " missing or invalid"); else c.member = static_cast<float>(number)
     FLOAT_FIELD("minTriggerDeltaPa",minTriggerDeltaPa); FLOAT_FIELD("noiseFactor",noiseFactor);
     FLOAT_FIELD("releaseFactor",releaseFactor); FLOAT_FIELD("baselineTrackingAlpha",baselineTrackingAlpha);
-    FLOAT_FIELD("sendDeltaC",temperatureSendDeltaC);
+    FLOAT_FIELD("sendDeltaC",temperatureSendDeltaC); FLOAT_FIELD("temperatureHysteresisC",temperatureHysteresisC);
 #undef FLOAT_FIELD
+    if (!uintValue(json,"minimumHeatingOnTimeSeconds",c.minimumHeatingOnTimeSeconds) ||
+        !uintValue(json,"minimumHeatingOffTimeSeconds",c.minimumHeatingOffTimeSeconds) ||
+        !uintValue(json,"temperatureMeasurementMaxAgeMs",c.temperatureMeasurementMaxAgeMs) ||
+        !uintValue(json,"temperatureControlStateMaxAgeMs",c.temperatureControlStateMaxAgeMs)) BAD("temperature control integer field missing or invalid");
     const char* validation = nullptr; if (!c.validate(validation)) BAD(validation);
 #undef BAD
     return true;
@@ -79,6 +83,11 @@ String configJson(const SensorConfig& c)
     s += ",\"minDurationMs\":" + String(c.minDurationMs) + ",\"maxDurationMs\":" + String(c.maxDurationMs) + ",\"refractoryMs\":" + String(c.refractoryMs);
     s += ",\"baselineTrackingAlpha\":" + String(c.baselineTrackingAlpha,6) + "},\"aggregation\":{\"windowMs\":" + String(c.bubbleActivityWindowMs);
     s += "},\"temperature\":{\"sendDeltaC\":" + String(c.temperatureSendDeltaC,6);
+    s += ",\"temperatureHysteresisC\":" + String(c.temperatureHysteresisC,6);
+    s += ",\"minimumHeatingOnTimeSeconds\":" + String(c.minimumHeatingOnTimeSeconds);
+    s += ",\"minimumHeatingOffTimeSeconds\":" + String(c.minimumHeatingOffTimeSeconds);
+    s += ",\"temperatureMeasurementMaxAgeMs\":" + String(c.temperatureMeasurementMaxAgeMs);
+    s += ",\"temperatureControlStateMaxAgeMs\":" + String(c.temperatureControlStateMaxAgeMs);
     s += "},\"remoteLogging\":{\"enabled\":";
     s += c.remoteLoggingEnabled ? "true" : "false";
     s += ",\"url\":\"" + jsonEscape(c.remoteLoggingUrl) + "\"";

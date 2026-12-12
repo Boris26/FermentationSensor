@@ -25,6 +25,11 @@ SensorConfig SensorConfig::defaults()
     c.extendedRemoteLogging = DEFAULT_EXTENDED_REMOTE_LOGGING;
     strncpy(c.remoteLoggingUrl, DEFAULT_REMOTE_LOGGING_URL, sizeof(c.remoteLoggingUrl) - 1);
     c.remoteLoggingUrl[sizeof(c.remoteLoggingUrl) - 1] = '\0';
+    c.temperatureHysteresisC = DEFAULT_TEMPERATURE_HYSTERESIS_C;
+    c.minimumHeatingOnTimeSeconds = DEFAULT_MINIMUM_HEATING_ON_TIME_SECONDS;
+    c.minimumHeatingOffTimeSeconds = DEFAULT_MINIMUM_HEATING_OFF_TIME_SECONDS;
+    c.temperatureMeasurementMaxAgeMs = DEFAULT_TEMPERATURE_MEASUREMENT_MAX_AGE_MS;
+    c.temperatureControlStateMaxAgeMs = DEFAULT_TEMPERATURE_CONTROL_STATE_MAX_AGE_MS;
     return c;
 }
 
@@ -45,6 +50,11 @@ bool SensorConfig::validate(const char*& error) const
     REQUIRE(remoteLoggingUrl[0] != '\0', "remoteLoggingUrl must not be empty");
     REQUIRE(std::strncmp(remoteLoggingUrl, "http://", 7) == 0, "remoteLoggingUrl must use http://");
     REQUIRE(std::strlen(remoteLoggingUrl) < REMOTE_LOGGING_URL_LENGTH, "remoteLoggingUrl is too long");
+    REQUIRE(std::isfinite(temperatureHysteresisC) && temperatureHysteresisC >= 0.1f && temperatureHysteresisC <= 5.0f, "temperatureHysteresisC must be finite and 0.1..5.0");
+    REQUIRE(minimumHeatingOnTimeSeconds <= 86400, "minimumHeatingOnTimeSeconds must be 0..86400");
+    REQUIRE(minimumHeatingOffTimeSeconds <= 86400, "minimumHeatingOffTimeSeconds must be 0..86400");
+    REQUIRE(temperatureMeasurementMaxAgeMs >= 1000 && temperatureMeasurementMaxAgeMs <= 3600000, "temperatureMeasurementMaxAgeMs must be 1000..3600000");
+    REQUIRE(temperatureControlStateMaxAgeMs >= 1000 && temperatureControlStateMaxAgeMs <= 3600000, "temperatureControlStateMaxAgeMs must be 1000..3600000");
 #undef REQUIRE
     error = nullptr;
     return true;
@@ -63,5 +73,10 @@ bool SensorConfig::operator==(const SensorConfig& other) const
         temperatureSendDeltaC == other.temperatureSendDeltaC &&
         remoteLoggingEnabled == other.remoteLoggingEnabled &&
         extendedRemoteLogging == other.extendedRemoteLogging &&
-        std::strcmp(remoteLoggingUrl, other.remoteLoggingUrl) == 0;
+        std::strcmp(remoteLoggingUrl, other.remoteLoggingUrl) == 0 &&
+        temperatureHysteresisC == other.temperatureHysteresisC &&
+        minimumHeatingOnTimeSeconds == other.minimumHeatingOnTimeSeconds &&
+        minimumHeatingOffTimeSeconds == other.minimumHeatingOffTimeSeconds &&
+        temperatureMeasurementMaxAgeMs == other.temperatureMeasurementMaxAgeMs &&
+        temperatureControlStateMaxAgeMs == other.temperatureControlStateMaxAgeMs;
 }

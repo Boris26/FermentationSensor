@@ -226,6 +226,7 @@ bool TemperatureSensor::update(bool onDemandRequested)
 
             _beerTemperature = temperature;
             _beerMeasurementValid = true;
+            _beerMeasurementMs = millis();
             beerMeasurementReceived = true;
         }
         else {

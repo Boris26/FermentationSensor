@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 struct SensorConfig {
-    static constexpr uint16_t VERSION = 1;
+    static constexpr uint16_t VERSION = 2;
     static constexpr bool DEFAULT_EVENT_DIAGNOSTICS = true;
     static constexpr bool DEFAULT_RAW_PRESSURE_DIAGNOSTICS = false;
     static constexpr bool DEFAULT_REMOTE_LOGGING_ENABLED = true;
@@ -18,10 +18,15 @@ struct SensorConfig {
     static constexpr float DEFAULT_RELEASE_FACTOR = 0.40f;
     static constexpr uint32_t DEFAULT_MIN_DURATION_MS = 100;
     static constexpr uint32_t DEFAULT_MAX_DURATION_MS = 1000;
-    static constexpr uint32_t DEFAULT_REFRACTORY_MS = 100;
+    static constexpr uint32_t DEFAULT_REFRACTORY_MS = 500;
     static constexpr float DEFAULT_BASELINE_TRACKING_ALPHA = 0.001f;
     static constexpr uint32_t DEFAULT_ACTIVITY_WINDOW_MS = 60000;
     static constexpr float DEFAULT_TEMPERATURE_SEND_DELTA_C = 1.0f;
+    static constexpr float DEFAULT_TEMPERATURE_HYSTERESIS_C = 0.50f;
+    static constexpr uint32_t DEFAULT_MINIMUM_HEATING_ON_TIME_SECONDS = 30;
+    static constexpr uint32_t DEFAULT_MINIMUM_HEATING_OFF_TIME_SECONDS = 30;
+    static constexpr uint32_t DEFAULT_TEMPERATURE_MEASUREMENT_MAX_AGE_MS = 180000;
+    static constexpr uint32_t DEFAULT_TEMPERATURE_CONTROL_STATE_MAX_AGE_MS = 60000;
     bool eventDiagnosticsEnabled;
     bool rawPressureDiagnosticsEnabled;
     uint32_t sampleIntervalMs;
@@ -38,6 +43,11 @@ struct SensorConfig {
     bool remoteLoggingEnabled;
     bool extendedRemoteLogging;
     char remoteLoggingUrl[REMOTE_LOGGING_URL_LENGTH];
+    float temperatureHysteresisC;
+    uint32_t minimumHeatingOnTimeSeconds;
+    uint32_t minimumHeatingOffTimeSeconds;
+    uint32_t temperatureMeasurementMaxAgeMs;
+    uint32_t temperatureControlStateMaxAgeMs;
 
     static SensorConfig defaults();
     bool validate(const char*& error) const;

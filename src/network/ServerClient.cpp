@@ -4,6 +4,8 @@
 #include <errno.h>
 #include <lwip/sockets.h>
 #include <string.h>
+#include <cmath>
+#include <cstdlib>
 
 namespace
 {
@@ -482,6 +484,10 @@ void ServerClient::disconnect(const char* reason)
     _registrationEstablished = false;
     _pendingTemperatureRequest = "";
     _lastTemperatureRequest = "";
+    _pendingTemperatureControlState = TemperatureControlState{};
+    _hasPendingTemperatureControlState = false;
+    _latestTemperatureControlSequence = 0;
+    _hasTemperatureControlSequence = false;
 
 
     if (_webSocketClient != nullptr) {
@@ -825,6 +831,16 @@ void ServerClient::handleMessage(
         return;
     }
 
+    if (type == "TEMPERATURE_CONTROL_STATE") {
+        TemperatureControlState state;
+        if (_registered && parseTemperatureControlState(message, state)) {
+            state.receivedAtMs = millis();
+            _pendingTemperatureControlState = state;
+            _hasPendingTemperatureControlState = true;
+        }
+        return;
+    }
+
     Serial.print(
         "ServerClient: unknown message type: "
     );
@@ -1068,5 +1084,67 @@ bool ServerClient::takeMeasurementAcknowledgement(uint32_t& sequence)
     if (!_hasMeasurementAcknowledgement) return false;
     sequence = _measurementAcknowledgementSequence;
     _hasMeasurementAcknowledgement = false;
+    return true;
+}
+
+bool ServerClient::takeTemperatureControlState(TemperatureControlState& state)
+{
+    if (!_hasPendingTemperatureControlState) return false;
+    state = _pendingTemperatureControlState;
+    _hasPendingTemperatureControlState = false;
+    return true;
+}
+
+void ServerClient::clearTemperatureControlState()
+{
+    _pendingTemperatureControlState = TemperatureControlState{};
+    _hasPendingTemperatureControlState = false;
+}
+
+bool ServerClient::parseTemperatureControlState(
+    const String& message,
+    TemperatureControlState& state
+) const
+{
+    auto findValuePosition = [&message](const char* field, int& position) {
+        const String key = String("\"") + field + "\"";
+        position = message.indexOf(key);
+        if (position < 0) return false;
+        position = message.indexOf(':', position + key.length());
+        if (position < 0) return false;
+        ++position;
+        while (position < message.length() && (message[position] == ' ' || message[position] == '\t')) ++position;
+        return true;
+    };
+
+    int position;
+    if (!findValuePosition("controlEnabled", position)) return false;
+    if (message.substring(position, position + 4) == "true") state.controlEnabled = true;
+    else if (message.substring(position, position + 5) == "false") state.controlEnabled = false;
+    else return false;
+
+    state.targetTemperatureValid = false;
+    state.targetTemperatureC = 0.0f;
+    if (findValuePosition("targetTemperature", position) && message.substring(position, position + 4) != "null") {
+        char* end = nullptr;
+        const String tail = message.substring(position);
+        float value = strtof(tail.c_str(), &end);
+        if (end == tail.c_str()) return false;
+        state.targetTemperatureC = value;
+        state.targetTemperatureValid = isfinite(value);
+        if (!state.targetTemperatureValid) return false;
+    }
+
+    state.sequence = 0;
+    if (findValuePosition("sequence", position)) {
+        uint32_t sequence = 0;
+        if (position >= message.length() || message[position] < '0' || message[position] > '9') return false;
+        while (position < message.length() && message[position] >= '0' && message[position] <= '9') {
+            const uint32_t digit = static_cast<uint32_t>(message[position++] - '0');
+            if (sequence > (UINT32_MAX - digit) / 10U) return false;
+            sequence = sequence * 10U + digit;
+        }
+        state.sequence = sequence;
+    }
     return true;
 }

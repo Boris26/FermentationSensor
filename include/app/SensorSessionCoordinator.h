@@ -11,6 +11,7 @@ class ServerClient;
 class RemoteLogger;
 class TemperatureSensor;
 class TemperatureTransmissionPolicy;
+class TemperatureController;
 
 class SensorSessionCoordinator
 {
@@ -24,7 +25,8 @@ public:
         MeasurementTransport& transport,
         StatusController& status,
         ServerClient& serverClient,
-        RemoteLogger& remoteLogger
+        RemoteLogger& remoteLogger,
+        TemperatureController& temperatureController
     );
 
     void begin();
@@ -54,6 +56,7 @@ private:
     StatusController& _status;
     ServerClient& _serverClient;
     RemoteLogger& _remoteLogger;
+    TemperatureController& _temperatureController;
     MeasurementState _lastState = MeasurementState::IDLE;
     MeasurementState _lastPublishedState = MeasurementState::IDLE;
     bool _hasPublishedState = false;

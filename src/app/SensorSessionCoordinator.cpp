@@ -8,6 +8,7 @@
 #include "network/TemperatureTransmissionPolicy.h"
 #include "network/ServerClient.h"
 #include "network/RemoteLogger.h"
+#include "control/TemperatureController.h"
 #include "sensors/PressureSensor.h"
 #include "sensors/TemperatureSensor.h"
 
@@ -35,11 +36,12 @@ SensorSessionCoordinator::SensorSessionCoordinator(
     MeasurementButton& button, MeasurementSession& session,
     TemperatureTransmissionPolicy& temperaturePolicy,
     MeasurementTransport& transport, StatusController& status,
-    ServerClient& serverClient, RemoteLogger& remoteLogger
+    ServerClient& serverClient, RemoteLogger& remoteLogger,
+    TemperatureController& temperatureController
 ) : _temperatureSensor(temperatureSensor), _pressureSensor(pressureSensor),
     _button(button), _session(session), _temperaturePolicy(temperaturePolicy),
     _transport(transport), _status(status), _serverClient(serverClient),
-    _remoteLogger(remoteLogger)
+    _remoteLogger(remoteLogger), _temperatureController(temperatureController)
 {
 }
 
@@ -280,6 +282,7 @@ void SensorSessionCoordinator::resetSessionRuntime(bool clearAssignment)
     _transport.resetRuntimeState();
     _temperaturePolicy.resetRuntimeState();
     _pressureSensor.onSessionStopped();
+    _temperatureController.clearControlState();
     _initialMeasurementPending = false;
     if (clearAssignment) _serverClient.clearFinishedBeerContext();
     _lastState = MeasurementState::IDLE;
