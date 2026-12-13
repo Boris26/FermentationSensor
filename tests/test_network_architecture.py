@@ -1,14 +1,15 @@
 """Host-side architectural regression checks for the embedded network flow.
 
-These checks deliberately avoid mocking Arduino drivers. They protect the policy and
-protocol invariants which can be verified without target hardware; packet and
-socket behaviour is covered by the manual hardware test plan in the README/report.
+Architectural checks preserve static protocol invariants. Cache/retry/discovery
+policy runs the production GatewayConnectionManager with controlled clock and
+network doubles; radio behaviour still requires the documented hardware tests.
 """
 from pathlib import Path
 import unittest
+import subprocess
+from support.gateway_harness import compile_harness
 
 ROOT = Path(__file__).parents[1]
-MAIN = (ROOT / "src/main.cpp").read_text()
 CONNECTION_MANAGER = (ROOT / "src/app/GatewayConnectionManager.cpp").read_text()
 DISCOVERY = (ROOT / "src/network/GatewayDiscovery.cpp").read_text()
 CLIENT = (ROOT / "src/network/ServerClient.cpp").read_text()
@@ -18,22 +19,25 @@ CONFIG = (ROOT / "include/config/Config.h").read_text()
 
 
 class NetworkArchitectureTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temporary, cls.executable = compile_harness()
+        cls.addClassCleanup(cls.temporary.cleanup)
+
+    def run_gateway(self, scenario):
+        subprocess.run([str(self.executable), scenario], check=True, timeout=5)
+
     def test_valid_cache_is_loaded_and_tried_first(self):
-        load = MAIN.index("gatewayEndpointStore.load()")
-        begin = MAIN.index("serverClient.begin(cached)")
-        discovery = MAIN.index("gatewayDiscovery.start()", begin)
-        self.assertLess(load, begin)
-        self.assertLess(begin, discovery)
-        self.assertIn("if (cached.isValid())", MAIN[load:begin])
+        self.run_gateway("valid-cache")
 
     def test_invalid_cache_enters_discovery(self):
-        self.assertIn("} else {\n            gatewayDiscovery.start();", MAIN)
+        self.run_gateway("invalid-cache")
 
     def test_successful_cache_does_not_discover(self):
-        self.assertIn("if (serverClient.isRegistered()) cachedEndpointPending = false;", MAIN)
+        self.run_gateway("successful-cache")
 
     def test_failed_initial_cache_enters_discovery(self):
-        self.assertIn("cachedEndpointPending\n            ? 1", MAIN)
+        self.run_gateway("failed-cache")
 
     def test_endpoint_validation(self):
         for check in ('port == 0', '!path.startsWith("/")',
@@ -87,12 +91,10 @@ class NetworkArchitectureTests(unittest.TestCase):
     def test_no_service_times_out_non_blocking(self):
         self.assertIn("DISCOVERY_TIMEOUT_MS", DISCOVERY)
         self.assertNotIn("delay(", DISCOVERY)
-        self.assertIn("GATEWAY_DISCOVERY_RETRY_INTERVAL_MS", MAIN)
+        self.run_gateway("no-service")
 
     def test_discovered_endpoint_replaces_cache_before_connect(self):
-        save = MAIN.index("gatewayEndpointStore.save(discovered)")
-        connect = MAIN.index("serverClient.begin(discovered)")
-        self.assertLess(save, connect)
+        self.run_gateway("discovered")
 
     def test_unspecified_legacy_cache_is_ignored_and_replaced(self):
         self.assertIn("return endpoint.isValid() ? endpoint : GatewayEndpoint{};", STORE)
@@ -103,20 +105,11 @@ class NetworkArchitectureTests(unittest.TestCase):
             CONNECTION_MANAGER.index("_serverClient.begin(discovered)"),
         )
 
-    def test_runtime_endpoint_retried_before_rediscovery(self):
-        update = MAIN.index("serverClient.update()")
-        threshold = MAIN.index("GATEWAY_REDISCOVERY_FAILURE_THRESHOLD", update)
-        rediscover = MAIN.index("gatewayDiscovery.start()", threshold)
-        self.assertLess(update, threshold)
-        self.assertLess(threshold, rediscover)
-        self.assertIn("= 3", CONFIG)
+    def test_runtime_endpoint_retried_before_wifi_recovery(self):
+        self.run_gateway("runtime-retry")
 
     def test_no_socket_or_discovery_work_without_wifi(self):
-        disconnected = MAIN.index("if (!wifiConnected)")
-        connected_edge = MAIN.index("if (!wifiWasConnected)", disconnected)
-        branch = MAIN[disconnected:connected_edge]
-        self.assertIn("gatewayDiscovery.stop()", branch)
-        self.assertIn("return;", branch)
+        self.run_gateway("no-wifi")
 
     def test_every_websocket_connect_registers_fresh_session(self):
         success = CLIENT.index("_connected = true;")

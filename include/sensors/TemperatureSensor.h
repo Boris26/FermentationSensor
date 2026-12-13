@@ -18,8 +18,12 @@ public:
     void begin();
     bool update(bool onDemandRequested = false);
     bool isOnDemandConversion() const { return _conversionOnDemand; }
+    // Session start/resume requires a fresh initial result.
     void requestImmediateMeasurement();
+    // Cancel only session-owned initial work, never boot/scan or on-demand work.
     void cancelImmediateMeasurementRequest();
+    bool isSessionMeasurementReady() const;
+    void acknowledgeSessionMeasurement();
 
     void refresh();
     bool resetSensorAssignments();
@@ -111,6 +115,12 @@ private:
     bool _conversionOnDemand = false;
     bool _discardConversion = false;
     bool _immediateMeasurementRequested = false;
+    // Logical session work is independent of the physical bus conversion.
+    enum class SessionMeasurementState : uint8_t {
+        NONE, START_PENDING, WAITING_RESULT, READY
+    };
+    SessionMeasurementState _sessionMeasurementState = SessionMeasurementState::NONE;
+    bool _conversionSessionMeasurement = false;
 
     unsigned long _lastMeasurementMs = 0;
     unsigned long _conversionStartedMs = 0;

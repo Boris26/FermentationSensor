@@ -2,6 +2,7 @@
 #include "network/SerialLogger.h"
 
 #include <WiFi.h>
+#include <esp_wifi.h>
 #include <cstring>
 
 namespace
@@ -10,10 +11,13 @@ constexpr unsigned long CONNECTION_RETRY_INTERVAL_MS = 10000;
 constexpr unsigned long WIFI_RESTART_SETTLE_MS = 1000;
 constexpr unsigned long WIFI_RSSI_LOG_INTERVAL_MS = 30000;
 constexpr unsigned long WIFI_ROAM_CHECK_INTERVAL_MS = 60000;
+constexpr unsigned long WIFI_ROAM_COOLDOWN_MS = 300000;
 constexpr unsigned long WIFI_AP_SCAN_SETTLE_MS = 500;
+constexpr unsigned long WIFI_AP_SCAN_TIMEOUT_MS = 5000;
 constexpr unsigned long WIFI_AP_SCAN_RETRY_DELAY_MS = 1500;
 constexpr uint8_t WIFI_AP_SCAN_MAX_FAILURES = 2;
 constexpr int32_t WIFI_ROAM_RSSI_THRESHOLD_DBM = -70;
+constexpr int32_t WIFI_ROAM_HYSTERESIS_DB = 10;
 
 const char* wifiStatusName(int status)
 {
@@ -64,6 +68,11 @@ void printNetworkDiagnostics()
 }
 }
 
+NetworkManager::~NetworkManager()
+{
+    if (_apScanEventId) WiFi.removeEvent(_apScanEventId);
+}
+
 void NetworkManager::begin(const WifiCredentials& credentials)
 {
     _credentials = credentials;
@@ -76,11 +85,20 @@ void NetworkManager::begin(const WifiCredentials& credentials)
         return;
     }
 
-    Serial.println("NetworkManager: access point selection=pre-connect synchronous scan + targeted BSSID");
+    if (!_apScanEventId) {
+        // Runs on the core's existing event task; no task or scan work is added
+        // here. All result access/freeing remains on the application loop.
+        _apScanEventId = WiFi.onEvent([this](WiFiEvent_t, WiFiEventInfo_t info) {
+            _apScanCompletion.store(info.wifi_scan_done.status == 0 ? 0 : 1,
+                                    std::memory_order_release);
+        }, ARDUINO_EVENT_WIFI_SCAN_DONE);
+    }
+
+    Serial.println("NetworkManager: access point selection=pre-connect asynchronous scan + targeted BSSID");
     Serial.println("NetworkManager: fallback access point selection=all-channel strongest-signal");
     Serial.print("NetworkManager: roaming threshold=");
     Serial.print(WIFI_ROAM_RSSI_THRESHOLD_DBM);
-    Serial.print(" dBm scanMode=synchronous scanSettleMs=");
+    Serial.print(" dBm scanMode=asynchronous scanSettleMs=");
     Serial.print(WIFI_AP_SCAN_SETTLE_MS);
     Serial.print(" retryDelayMs=");
     Serial.print(WIFI_AP_SCAN_RETRY_DELAY_MS);
@@ -103,6 +121,17 @@ void NetworkManager::update()
 
     if (!_credentials.isValid()) return;
 
+    if (_apScanActive && _apScanDiscardPending &&
+        _apScanCompletion.load(std::memory_order_acquire) >= 0) {
+        // A timeout/cancellation never authorizes selecting from these results.
+        // Do not reuse the global core scan slot before its event is drained.
+        WiFi.scanDelete();
+        _apScanActive = false;
+        _apScanDiscardPending = false;
+        _apScanCompletion.store(-1, std::memory_order_relaxed);
+        Serial.println("WIFI_AP_SCAN_DISCARDED late_or_cancelled_results");
+    }
+
     if (_restartPending) {
         if (now - _restartRequestedMs < WIFI_RESTART_SETTLE_MS) return;
 
@@ -121,6 +150,7 @@ void NetworkManager::update()
     if (status == WL_CONNECTED) {
         if (_connectionStarted) {
             _connectionStarted = false;
+            _roamConnectionPending = false;
             Serial.print('['); Serial.print(now); Serial.println(" ms] WIFI_CONNECTED");
             printNetworkDiagnostics();
             _lastRssiLogMs = now;
@@ -134,7 +164,8 @@ void NetworkManager::update()
         const int32_t currentRssi = WiFi.RSSI();
         if (
             currentRssi <= WIFI_ROAM_RSSI_THRESHOLD_DBM &&
-            now - _lastRoamCheckMs >= WIFI_ROAM_CHECK_INTERVAL_MS
+            now - _lastRoamCheckMs >= WIFI_ROAM_CHECK_INTERVAL_MS &&
+            (!_roamCooldownActive || now - _lastRoamAttemptMs >= WIFI_ROAM_COOLDOWN_MS)
         ) {
             _lastRoamCheckMs = now;
             scheduleAccessPointSelection(now, "weak_signal", true);
@@ -146,6 +177,13 @@ void NetworkManager::update()
         if (now - _lastConnectionAttempt < CONNECTION_RETRY_INTERVAL_MS) return;
         logConnectionFailure(status, now);
         _connectionStarted = false;
+        if (_roamConnectionPending) {
+            _roamConnectionPending = false;
+            Serial.println("NetworkManager: roaming failed; restoring previous access point.");
+            WiFi.disconnect(false, false);
+            connectToAccessPoint(_previousChannel, _previousBssid, _previousRssi);
+            return;
+        }
     }
 
     if (
@@ -178,10 +216,17 @@ void NetworkManager::requestReconnect(const char* reason)
 void NetworkManager::scheduleAccessPointSelection(
     unsigned long now,
     const char* reason,
-    bool disconnectCurrent
+    bool keepCurrentConnection
 )
 {
     if (_apSelectionActive) return;
+    if (_apScanActive) {
+        // The old scan's event may still be queued after esp_wifi_scan_stop().
+        // Keep polling via update(), but do not prevent an actual reconnect.
+        if (WiFi.status() != WL_CONNECTED && !_connectionStarted)
+            connectAutomatically("scan_cleanup_pending");
+        return;
+    }
 
     _apSelectionActive = true;
     _apScanSettlePending = true;
@@ -191,24 +236,16 @@ void NetworkManager::scheduleAccessPointSelection(
     _apScanFailureCount = 0;
     _apSelectionReason = reason == nullptr ? "unknown" : reason;
 
-    WiFi.scanDelete();
-
     Serial.print('['); Serial.print(now);
     Serial.print(" ms] WIFI_AP_SELECTION_STARTED reason=");
     Serial.print(_apSelectionReason);
     Serial.print(" ssid="); Serial.println(_credentials.ssid);
 
-    if (disconnectCurrent && WiFi.status() == WL_CONNECTED) {
-        Serial.print('['); Serial.print(now);
-        Serial.print(" ms] WIFI_AP_SELECTION_DISCONNECT bssid=");
-        Serial.print(WiFi.BSSIDstr());
-        Serial.print(" rssi="); Serial.print(WiFi.RSSI());
-        Serial.println(" dBm");
+    // Connected searches must not interrupt a working link. Disconnected
+    // selection still cancels any stale association attempt before scanning.
+    if (!keepCurrentConnection || WiFi.status() != WL_CONNECTED) {
+        WiFi.disconnect(false, false);
     }
-
-    // Always stop any association/connection attempt before scanning. This also
-    // makes reconnect and weak-signal selection use the same known radio state.
-    WiFi.disconnect(false, false);
     _connectionStarted = false;
 
     Serial.print('['); Serial.print(now);
@@ -218,6 +255,41 @@ void NetworkManager::scheduleAccessPointSelection(
 
 void NetworkManager::updateAccessPointSelection(unsigned long now)
 {
+    if (_apScanActive) {
+        if (_apScanDiscardPending) {
+            if (_apScanRetryPending &&
+                now - _apScanRetryRequestedMs >= WIFI_AP_SCAN_RETRY_DELAY_MS &&
+                WiFi.status() != WL_CONNECTED) {
+                _apSelectionActive = false;
+                _apScanRetryPending = false;
+                connectAutomatically("scan_cleanup_pending");
+            }
+            return;
+        }
+        const int16_t scanResult = WiFi.scanComplete();
+        const int32_t completion = _apScanCompletion.load(std::memory_order_acquire);
+        const bool timedOut = now - _apScanStartedMs >= WIFI_AP_SCAN_TIMEOUT_MS;
+        const bool completed = completion >= 0 && scanResult != WIFI_SCAN_RUNNING;
+        if (timedOut || completed || scanResult == WIFI_SCAN_FAILED) {
+            Serial.print('['); Serial.print(now);
+            Serial.print(" ms] WIFI_AP_SCAN_RESULT result="); Serial.print(scanResult);
+            Serial.print(" durationMs="); Serial.println(now - _apScanStartedMs);
+        }
+        if (timedOut) {
+            abortAccessPointScan();
+            handleAccessPointScanFailure(now, "WIFI_AP_SCAN_TIMEOUT");
+        } else if (completed) {
+            _apScanActive = false;
+            _apScanCompletion.store(-1, std::memory_order_relaxed);
+            if (completion != 0 || scanResult < 0)
+                handleAccessPointScanFailure(now, "WIFI_AP_SCAN_FAILED");
+            else finishAccessPointScan(scanResult, now);
+        } else if (scanResult == WIFI_SCAN_FAILED) {
+            abortAccessPointScan();
+            handleAccessPointScanFailure(now, "WIFI_AP_SCAN_FAILED");
+        }
+        return;
+    }
     if (_apScanSettlePending) {
         if (now - _apScanSettleStartedMs < WIFI_AP_SCAN_SETTLE_MS) return;
         _apScanSettlePending = false;
@@ -234,35 +306,42 @@ void NetworkManager::updateAccessPointSelection(unsigned long now)
 
 void NetworkManager::startAccessPointScan(unsigned long now)
 {
+    if (_apScanActive) return;
     Serial.print('['); Serial.print(now);
     Serial.print(" ms] WIFI_AP_SCAN_STARTED reason=");
     Serial.print(_apSelectionReason);
     Serial.print(" attempt=");
     Serial.print(_apScanFailureCount + 1);
-    Serial.println(" mode=synchronous");
+    Serial.println(" mode=asynchronous");
 
-    WiFi.scanDelete();
-    const unsigned long scanStartedMs = millis();
-
-    // Diagnostic mode: block until the scan is finished so we can distinguish
-    // an async scan lifecycle problem from a real radio/scan failure. The second
-    // argument includes hidden SSIDs; matching candidates are still filtered by
-    // the configured SSID below.
-    const int16_t scanResult = WiFi.scanNetworks(false, true);
-    const unsigned long scanFinishedMs = millis();
-
-    Serial.print('['); Serial.print(scanFinishedMs);
-    Serial.print(" ms] WIFI_AP_SCAN_RESULT result=");
-    Serial.print(scanResult);
-    Serial.print(" durationMs=");
-    Serial.println(scanFinishedMs - scanStartedMs);
-
-    if (scanResult < 0) {
-        handleAccessPointScanFailure(scanFinishedMs, "WIFI_AP_SCAN_FAILED");
+    // Do not adopt results from another caller's running scan as our selection.
+    if (WiFi.scanComplete() != WIFI_SCAN_FAILED) {
+        _apScanActive = true;
+        _apScanDiscardPending = false;
+        abortAccessPointScan();
+        handleAccessPointScanFailure(now, "WIFI_AP_SCAN_BUSY");
         return;
     }
+    WiFi.scanDelete();
+    _apScanStartedMs = now;
+    _apScanCompletion.store(-1, std::memory_order_relaxed);
+    _apScanActive = true;
+    const int16_t result = WiFi.scanNetworks(true, true);
+    if (result != WIFI_SCAN_RUNNING) {
+        _apScanActive = false;
+        Serial.print('['); Serial.print(millis());
+        Serial.print(" ms] WIFI_AP_SCAN_RESULT result="); Serial.print(result);
+        Serial.print(" durationMs="); Serial.println(millis() - _apScanStartedMs);
+        handleAccessPointScanFailure(millis(), "WIFI_AP_SCAN_FAILED");
+    }
+}
 
-    finishAccessPointScan(scanResult, scanFinishedMs);
+void NetworkManager::abortAccessPointScan()
+{
+    if (!_apScanActive || _apScanDiscardPending) return;
+    _apScanDiscardPending = true;
+    const esp_err_t result = esp_wifi_scan_stop();
+    Serial.print("WIFI_AP_SCAN_STOP result="); Serial.println(result);
 }
 
 void NetworkManager::finishAccessPointScan(
@@ -275,6 +354,17 @@ void NetworkManager::finishAccessPointScan(
     int32_t bestChannel = 0;
     uint8_t bestBssid[6] = {0};
     uint16_t targetCount = 0;
+    const bool connected = WiFi.status() == WL_CONNECTED;
+    if (connected) {
+        const uint8_t* currentBssid = WiFi.BSSID();
+        if (!currentBssid || WiFi.SSID() != _credentials.ssid) {
+            keepCurrentAccessPoint(now, "current_ap_unknown");
+            return;
+        }
+        std::memcpy(_previousBssid, currentBssid, sizeof(_previousBssid));
+        _previousChannel = WiFi.channel();
+        _previousRssi = WiFi.RSSI();
+    }
 
     Serial.print('['); Serial.print(now);
     Serial.print(" ms] WIFI_AP_SCAN_COMPLETE networks=");
@@ -298,6 +388,11 @@ void NetworkManager::finishAccessPointScan(
         Serial.print(" rssi="); Serial.print(candidateRssi);
         Serial.println(" dBm");
 
+        if (connected &&
+            (std::memcmp(candidateBssid, _previousBssid, sizeof(_previousBssid)) == 0 ||
+             _previousRssi > WIFI_ROAM_RSSI_THRESHOLD_DBM ||
+             candidateRssi - _previousRssi < WIFI_ROAM_HYSTERESIS_DB)) continue;
+
         if (!foundTarget || candidateRssi > bestRssi) {
             foundTarget = true;
             bestRssi = candidateRssi;
@@ -311,11 +406,15 @@ void NetworkManager::finishAccessPointScan(
     Serial.println(targetCount);
 
     if (!foundTarget) {
+        if (connected) {
+            keepCurrentAccessPoint(now, "no_better_ap");
+            return;
+        }
         handleAccessPointScanFailure(now, "WIFI_AP_SELECTION_NO_MATCH");
         return;
     }
 
-    WiFi.scanDelete();
+    if (!_apScanActive) WiFi.scanDelete();
 
     Serial.print('['); Serial.print(now);
     Serial.print(" ms] WIFI_AP_SELECTED ssid=");
@@ -330,7 +429,24 @@ void NetworkManager::finishAccessPointScan(
     _apScanRetryPending = false;
     _apScanFailureCount = 0;
 
+    if (connected) {
+        // Only a proven, sufficiently stronger alternate BSSID may break the
+        // link. Throttle attempts as well as successes to avoid failed-roam loops.
+        _lastRoamAttemptMs = now;
+        _roamCooldownActive = true;
+        _roamConnectionPending = true;
+        WiFi.disconnect(false, false);
+    }
     connectToAccessPoint(bestChannel, bestBssid, bestRssi);
+}
+
+void NetworkManager::keepCurrentAccessPoint(unsigned long now, const char* reason)
+{
+    Serial.print('['); Serial.print(now);
+    Serial.print(" ms] WIFI_AP_KEEP_CURRENT reason=");
+    Serial.println(reason);
+    _lastRoamCheckMs = now;
+    cancelAccessPointSelection();
 }
 
 void NetworkManager::handleAccessPointScanFailure(
@@ -338,13 +454,18 @@ void NetworkManager::handleAccessPointScanFailure(
     const char* eventName
 )
 {
-    WiFi.scanDelete();
+    if (!_apScanActive) WiFi.scanDelete();
     if (_apScanFailureCount < 255) ++_apScanFailureCount;
 
     Serial.print('['); Serial.print(now); Serial.print(" ms] ");
     Serial.print(eventName);
     Serial.print(" failure=");
     Serial.println(_apScanFailureCount);
+
+    if (WiFi.status() == WL_CONNECTED) {
+        keepCurrentAccessPoint(now, "scan_failed");
+        return;
+    }
 
     if (_apScanFailureCount < WIFI_AP_SCAN_MAX_FAILURES) {
         _apScanRetryPending = true;
@@ -416,13 +537,15 @@ void NetworkManager::connectAutomatically(const char* reason)
 void NetworkManager::cancelAccessPointSelection()
 {
     const bool hadSelectionWork = _apSelectionActive;
-    WiFi.scanDelete();
+    abortAccessPointScan();
+    if (!_apScanActive) WiFi.scanDelete();
 
     _apSelectionActive = false;
     _apScanSettlePending = false;
     _apScanRetryPending = false;
     _apScanFailureCount = 0;
     _apSelectionReason = "";
+    _roamConnectionPending = false;
 
     if (hadSelectionWork) {
         Serial.println("NetworkManager: access point selection cancelled.");

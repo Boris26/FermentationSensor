@@ -7,7 +7,7 @@ import unittest
 ROOT = Path(__file__).parents[1]
 CONFIG = (ROOT / "include/config/Config.h").read_text()
 PRESSURE = (ROOT / "src/sensors/PressureSensor.cpp").read_text()
-MAIN = (ROOT / "src/main.cpp").read_text()
+MAIN = (ROOT / "src/app/SensorSessionCoordinator.cpp").read_text()
 CLIENT = (ROOT / "src/network/ServerClient.cpp").read_text()
 
 
@@ -50,9 +50,9 @@ class PressureDiagnosticsTests(unittest.TestCase):
             self.assertIn(event, events)
 
     def test_pressure_sampling_remains_running_session_only(self):
-        update = MAIN.index("pressureSensor.update();")
-        guard = MAIN.rfind("measurementSession.isRunning()", 0, update)
-        self.assertGreater(guard, MAIN.index("void loop()"))
+        update = MAIN.index("_pressureSensor.update();")
+        guard = MAIN.rfind("_session.isRunning()", 0, update)
+        self.assertGreater(guard, MAIN.index("void SensorSessionCoordinator::updateSessionInput()"))
 
     def test_raw_pressure_does_not_add_gateway_protocol(self):
         self.assertNotIn("PRESSURE,", CLIENT)

@@ -1,4 +1,5 @@
 #include "network/ConfigHttpServer.h"
+#include "network/BoundedJson.h"
 #include "config/Config.h"
 #include "ConfigPage.h"
 #include "network/ServerClient.h"
@@ -13,67 +14,77 @@ String jsonEscape(const String& input);
 constexpr uint16_t PORT = 80;
 constexpr size_t MAX_HEADERS = 1024, MAX_BODY = 2048, BYTE_BUDGET = 256;
 
-bool valueStart(const String& json, const char* key, int& start)
+bool parseConfig(const String& json, SensorConfig& config, String& error)
 {
-    const String needle = String("\"") + key + "\"";
-    int p = json.indexOf(needle);
-    if (p < 0 || json.indexOf(needle, p + needle.length()) >= 0) return false;
-    p = json.indexOf(':', p + needle.length());
-    if (p < 0) return false;
-    start = p + 1;
-    while (start < static_cast<int>(json.length()) && isspace(json[start])) ++start;
-    return true;
-}
-bool readBool(const String& json, const char* key, bool& value)
-{
-    int p; if (!valueStart(json, key, p)) return false;
-    if (json.substring(p, p + 4) == "true") { value = true; return true; }
-    if (json.substring(p, p + 5) == "false") { value = false; return true; }
-    return false;
-}
-bool readNumber(const String& json, const char* key, double& value)
-{
-    int p; if (!valueStart(json, key, p)) return false;
-    const char* begin = json.c_str() + p; char* end = nullptr;
-    value = strtod(begin, &end);
-    return end != begin && std::isfinite(value) && (*end == ',' || *end == '}' || isspace(*end));
-}
-bool uintValue(const String& json, const char* key, uint32_t& value)
-{
-    double number; if (!readNumber(json, key, number) || number < 0 || number > 4294967295.0 || floor(number) != number) return false;
-    value = static_cast<uint32_t>(number); return true;
-}
-bool parseConfig(const String& json, SensorConfig& c, String& error)
-{
-    static const char* forbidden[] = {"deviceId","deviceName","ssid","password","sequence","flashAddress","outboxCapacity","ackTimeout"};
-    for (const char* key : forbidden) if (json.indexOf(String("\"") + key + "\"") >= 0) { error = String("protected field: ") + key; return false; }
-    double version, number;
+    BoundedJson::Document document;
 #define BAD(msg) do { error = msg; return false; } while (0)
-    if (!readNumber(json,"version",version) || version != 1) BAD("version must be 1");
-    if (!readBool(json,"events",c.eventDiagnosticsEnabled) || !readBool(json,"rawPressure",c.rawPressureDiagnosticsEnabled)) BAD("diagnostics values must be JSON booleans");
-    if (!readBool(json,"remoteLoggingEnabled",c.remoteLoggingEnabled)) BAD("remoteLoggingEnabled must be a JSON boolean");
-    if (!readBool(json,"extendedRemoteLogging",c.extendedRemoteLogging)) BAD("extendedRemoteLogging must be a JSON boolean");
-    int urlStart; if (!valueStart(json,"remoteLoggingUrl",urlStart) || urlStart >= static_cast<int>(json.length()) || json[urlStart] != '"') BAD("remoteLoggingUrl missing or invalid");
-    int urlEnd = json.indexOf('"', urlStart + 1);
-    if (urlEnd < 0 || urlEnd - urlStart - 1 >= static_cast<int>(SensorConfig::REMOTE_LOGGING_URL_LENGTH)) BAD("remoteLoggingUrl too long");
-    String url = json.substring(urlStart + 1, urlEnd);
-    url.toCharArray(c.remoteLoggingUrl, SensorConfig::REMOTE_LOGGING_URL_LENGTH);
-    if (!uintValue(json,"sampleIntervalMs",c.sampleIntervalMs) || !uintValue(json,"calibrationMs",c.calibrationMs) ||
-        !uintValue(json,"minDurationMs",c.minDurationMs) || !uintValue(json,"maxDurationMs",c.maxDurationMs) ||
-        !uintValue(json,"refractoryMs",c.refractoryMs) || !uintValue(json,"windowMs",c.bubbleActivityWindowMs)) BAD("integer field missing or invalid");
-#define FLOAT_FIELD(key, member) if (!readNumber(json,key,number)) BAD(key " missing or invalid"); else c.member = static_cast<float>(number)
-    FLOAT_FIELD("minTriggerDeltaPa",minTriggerDeltaPa); FLOAT_FIELD("noiseFactor",noiseFactor);
-    FLOAT_FIELD("releaseFactor",releaseFactor); FLOAT_FIELD("baselineTrackingAlpha",baselineTrackingAlpha);
-    FLOAT_FIELD("sendDeltaC",temperatureSendDeltaC); FLOAT_FIELD("temperatureHysteresisC",temperatureHysteresisC);
+    if (!document.parse(json.c_str(), json.length(), MAX_BODY) || !document.root().isObject())
+        BAD("invalid JSON configuration");
+    static const char* forbidden[] = {"deviceId","deviceName","ssid","password","sequence","flashAddress","outboxCapacity","ackTimeout"};
+    for (const char* key : forbidden) {
+        if (document.containsKey(key)) { error = String("protected field: ") + key; return false; }
+    }
+    const auto root = document.root();
+    const auto diagnostics = root.member("diagnostics");
+    const auto pressure = root.member("pressure");
+    const auto aggregation = root.member("aggregation");
+    const auto temperature = root.member("temperature");
+    if (!diagnostics.isObject() || !pressure.isObject() || !aggregation.isObject() || !temperature.isObject())
+        BAD("configuration sections must be objects");
+    uint32_t version;
+    if (!root.member("version").unsignedInteger(version) || version != 1) BAD("version must be 1");
+
+    // No caller state changes until all required fields and domain checks pass.
+    SensorConfig candidate = config;
+    if (!diagnostics.member("events").boolean(candidate.eventDiagnosticsEnabled) ||
+        !diagnostics.member("rawPressure").boolean(candidate.rawPressureDiagnosticsEnabled))
+        BAD("diagnostics values must be JSON booleans");
+    if (!root.member("remoteLoggingEnabled").boolean(candidate.remoteLoggingEnabled))
+        BAD("remoteLoggingEnabled must be a JSON boolean");
+    if (!root.member("extendedRemoteLogging").boolean(candidate.extendedRemoteLogging))
+        BAD("extendedRemoteLogging must be a JSON boolean");
+    if (!root.member("remoteLoggingUrl").copyString(candidate.remoteLoggingUrl, sizeof(candidate.remoteLoggingUrl)))
+        BAD("remoteLoggingUrl missing, invalid, or too long");
+    if (!pressure.member("sampleIntervalMs").unsignedInteger(candidate.sampleIntervalMs) ||
+        !pressure.member("calibrationMs").unsignedInteger(candidate.calibrationMs) ||
+        !pressure.member("minDurationMs").unsignedInteger(candidate.minDurationMs) ||
+        !pressure.member("maxDurationMs").unsignedInteger(candidate.maxDurationMs) ||
+        !pressure.member("refractoryMs").unsignedInteger(candidate.refractoryMs) ||
+        !aggregation.member("windowMs").unsignedInteger(candidate.bubbleActivityWindowMs))
+        BAD("integer field missing or invalid");
+    double number;
+#define FLOAT_FIELD(object, key, field) if (!(object).member(key).number(number)) BAD(key " missing or invalid"); else candidate.field = static_cast<float>(number)
+    FLOAT_FIELD(pressure, "minTriggerDeltaPa", minTriggerDeltaPa);
+    FLOAT_FIELD(pressure, "noiseFactor", noiseFactor);
+    FLOAT_FIELD(pressure, "releaseFactor", releaseFactor);
+    FLOAT_FIELD(pressure, "baselineTrackingAlpha", baselineTrackingAlpha);
+    FLOAT_FIELD(temperature, "sendDeltaC", temperatureSendDeltaC);
+    FLOAT_FIELD(temperature, "temperatureHysteresisC", temperatureHysteresisC);
 #undef FLOAT_FIELD
-    if (!uintValue(json,"minimumHeatingOnTimeSeconds",c.minimumHeatingOnTimeSeconds) ||
-        !uintValue(json,"minimumHeatingOffTimeSeconds",c.minimumHeatingOffTimeSeconds) ||
-        !uintValue(json,"temperatureMeasurementMaxAgeMs",c.temperatureMeasurementMaxAgeMs) ||
-        !uintValue(json,"temperatureControlStateMaxAgeMs",c.temperatureControlStateMaxAgeMs)) BAD("temperature control integer field missing or invalid");
-    const char* validation = nullptr; if (!c.validate(validation)) BAD(validation);
+    if (!temperature.member("minimumHeatingOnTimeSeconds").unsignedInteger(candidate.minimumHeatingOnTimeSeconds) ||
+        !temperature.member("minimumHeatingOffTimeSeconds").unsignedInteger(candidate.minimumHeatingOffTimeSeconds) ||
+        !temperature.member("temperatureMeasurementMaxAgeMs").unsignedInteger(candidate.temperatureMeasurementMaxAgeMs) ||
+        !temperature.member("temperatureControlStateMaxAgeMs").unsignedInteger(candidate.temperatureControlStateMaxAgeMs))
+        BAD("temperature control integer field missing or invalid");
+    const char* validation = nullptr;
+    if (!candidate.validate(validation)) BAD(validation);
+    config = candidate;
+    return true;
 #undef BAD
+}
+
+bool parseDeviceName(const String& json, String& name)
+{
+    BoundedJson::Document document;
+    if (!document.parse(json.c_str(), json.length(), MAX_BODY) || !document.root().isObject()) return false;
+    // Preserve updateDeviceName's existing trim-before-length-check behaviour.
+    // The full decoded text can never exceed the already bounded request body.
+    char decoded[MAX_BODY + 1];
+    if (!document.root().member("name").copyString(decoded, sizeof(decoded))) return false;
+    name = decoded;
     return true;
 }
+
 String configJson(const SensorConfig& c)
 {
     String s = "{\"version\":1,\"diagnostics\":{\"events\":"; s += c.eventDiagnosticsEnabled ? "true" : "false";
@@ -141,7 +152,8 @@ String statusJson(const MeasurementSession& session, const ServerClient& gateway
     const bool temperatureReady = temperature.isLastMeasurementValid();
     const bool pressureAvailable = pressure.isAvailable();
     const bool pressureAttempted = pressure.hasReadAttempted();
-    const bool pressureReady = pressure.isLastReadValid();
+    const bool pressureReadValid = pressure.isLastReadValid();
+    const bool pressureReady = pressure.hasFreshMeasurement(millis());
 
     String s = "{\"measurementState\":\"";
     s += measurementStateName(session.getState());
@@ -193,7 +205,8 @@ String statusJson(const MeasurementSession& session, const ServerClient& gateway
     if (pressureReady) s += String(pressure.getPressurePa(), 2); else s += "null";
     s += ",\"error\":\"";
     if (!pressureAvailable) s += "INITIALIZATION_FAILED";
-    else if (pressureAttempted && !pressureReady) s += pressure.getLastReadErrorName();
+    else if (pressureAttempted && !pressureReadValid) s += pressure.getLastReadErrorName();
+    else if (pressureAttempted && !pressureReady) s += "MEASUREMENT_UNAVAILABLE";
     s += "\"}";
 
     s += ",\"errors\":[";
@@ -202,12 +215,24 @@ String statusJson(const MeasurementSession& session, const ServerClient& gateway
     if (!temperature.getBeerSensorId().isValid()) appendError(s, firstError, "Bier-Temperatursensor nicht konfiguriert");
     if (temperatureAttempted && !temperatureReady) appendError(s, firstError, "Temperatursensoren liefern keine vollständige gültige Messung");
     if (!pressureAvailable) appendError(s, firstError, "Drucksensor nicht verfügbar");
-    else if (pressureAttempted && !pressureReady) appendError(s, firstError, String("Druckmessung fehlgeschlagen: ") + pressure.getLastReadErrorName());
+    else if (pressureAttempted && !pressureReadValid) appendError(s, firstError, String("Druckmessung fehlgeschlagen: ") + pressure.getLastReadErrorName());
+    else if (pressureAttempted && !pressureReady) appendError(s, firstError, "Kein aktueller Druckmesswert");
     s += "]}";
 
     return s;
 }
-String jsonEscape(const String& input) { String out; for (size_t i=0;i<input.length();++i) { const char c=input[i]; if (c == '\\' || c == '"') out += '\\'; out += c; } return out; }
+String jsonEscape(const String& input)
+{
+    static const char hex[] = "0123456789abcdef";
+    String output;
+    for (size_t i = 0; i < input.length(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(input[i]);
+        if (c == '\\' || c == '"') { output += '\\'; output += static_cast<char>(c); }
+        else if (c < 0x20) { output += "\\u00"; output += hex[c >> 4]; output += hex[c & 0x0F]; }
+        else output += static_cast<char>(c);
+    }
+    return output;
+}
 }
 
 ConfigHttpServer::ConfigHttpServer(SensorConfigService& config, DeviceIdentity& identity,
@@ -268,9 +293,9 @@ void ConfigHttpServer::processRequest()
         if (result == SensorConfigUpdateResult::STORAGE_ERROR) respond(500,"application/json","{\"success\":false,\"error\":\"storage verification failed\"}");
         else respond(200,"application/json",result == SensorConfigUpdateResult::CHANGED ? "{\"success\":true,\"changed\":true}" : "{\"success\":true,\"changed\":false}");
     } else if (request == "PUT /api/device/name") {
-        int p; if (!valueStart(_body,"name",p) || p >= static_cast<int>(_body.length()) || _body[p] != '"') { respond(400,"application/json","{\"success\":false,\"error\":\"name must be a string\"}"); return; }
-        int q = _body.indexOf('"',p+1); if (q < 0) { respond(400,"application/json","{\"success\":false,\"error\":\"invalid name\"}"); return; }
-        auto result = _identity.updateDeviceName(_body.substring(p+1,q));
+        String name;
+        if (!parseDeviceName(_body, name)) { respond(400,"application/json","{\"success\":false,\"error\":\"name must be a string in a valid JSON object\"}"); return; }
+        auto result = _identity.updateDeviceName(name);
         if (result == DeviceIdentity::NameUpdateResult::INVALID) respond(400,"application/json","{\"success\":false,\"error\":\"name is empty, invalid, or too long\"}");
         else if (result == DeviceIdentity::NameUpdateResult::STORAGE_ERROR) respond(500,"application/json","{\"success\":false,\"error\":\"storage verification failed\"}");
         else { if (result == DeviceIdentity::NameUpdateResult::CHANGED) _gateway.requestReconnect(); respond(200,"application/json",result == DeviceIdentity::NameUpdateResult::CHANGED ? "{\"success\":true,\"changed\":true}" : "{\"success\":true,\"changed\":false}"); }

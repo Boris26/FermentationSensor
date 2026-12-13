@@ -10,7 +10,9 @@ import unittest
 ROOT = Path(__file__).parents[1]
 HEADER = (ROOT / "include/network/MeasurementOutbox.h").read_text()
 SOURCE = (ROOT / "src/network/MeasurementOutbox.cpp").read_text()
-MAIN = (ROOT / "src/main.cpp").read_text()
+MAIN = (ROOT / "src/app/MeasurementTransport.cpp").read_text()
+COORDINATOR = (ROOT / "src/app/SensorSessionCoordinator.cpp").read_text()
+APPLICATION = (ROOT / "src/app/FermentationSensorApplication.cpp").read_text()
 CLIENT = (ROOT / "src/network/ServerClient.cpp").read_text()
 
 
@@ -147,7 +149,7 @@ class MeasurementOutboxTests(unittest.TestCase):
                 wrapped.capturedAtMs = UINT32_MAX - 999;
                 assert(wrapped.ageSeconds(1000) == 2);
 
-                assert(sizeof(OutboxEntry) == 28);
+                assert(sizeof(OutboxEntry) == 32);
                 return 0;
             }
         """))
@@ -172,14 +174,14 @@ class MeasurementOutboxTests(unittest.TestCase):
             self.assertNotIn(token, sources)
 
     def test_main_transfers_ownership_only_after_enqueue(self):
-        enqueue = MAIN.index("measurementOutbox.enqueueBubbleActivity(")
+        enqueue = MAIN.index("_outbox.enqueueBubbleActivity(")
         acknowledge = MAIN.index("acknowledgeCompletedBubbleActivityWindow();", enqueue)
         self.assertLess(enqueue, acknowledge)
-        self.assertIn("measurementOutbox.enqueueTemperature(", MAIN)
-        self.assertIn("measurementSession.isRunning()", MAIN)
-        self.assertIn("updateMeasurementOutbox();", MAIN)
-        transport = MAIN[MAIN.index("void updateMeasurementOutbox()"):]
-        self.assertNotIn("measurementSession.isRunning()", transport.split("void setup()", 1)[0])
+        self.assertIn("_outbox.enqueueTemperature(", MAIN)
+        self.assertIn("_session.isRunning()", COORDINATOR)
+        self.assertIn("_measurementTransport.update(_measurementSequenceReady);", APPLICATION)
+        transport = MAIN[MAIN.index("void MeasurementTransport::update("):]
+        self.assertNotIn("_session.isRunning()", transport)
         for diagnostic in (
             "MEASUREMENT_BUFFERED,", "MEASUREMENT_SENT,", "MEASUREMENT_RETRY,",
             "MEASUREMENT_ACK,", "MEASUREMENT_OUTBOX_OVERFLOW,",
@@ -196,7 +198,8 @@ class MeasurementOutboxTests(unittest.TestCase):
             self.assertIn(field, sender)
         self.assertIn("measurement.ageSeconds(nowMs)", sender)
         self.assertNotIn("BUBBLE_ACTIVITY_ACK", CLIENT)
-        self.assertIn('consume("\\\"MEASUREMENT_ACK\\\"")', CLIENT)
+        self.assertIn('type.stringEquals("MEASUREMENT_ACK")', CLIENT)
+        self.assertIn('root.member("sequence").unsignedInteger(sequence)', CLIENT)
 
     def test_largest_expected_json_fits_websocket_buffer(self):
         device_id = "x" * 36

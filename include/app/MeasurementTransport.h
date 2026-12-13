@@ -22,8 +22,6 @@ public:
     bool bufferTemperature(
         float beerTemperature,
         float ambientTemperature,
-        bool pressureAvailable,
-        float pressurePa,
         uint32_t measuredAtMs
     );
     bool lastTemperatureIsEquivalent(float beer, float ambient) const;

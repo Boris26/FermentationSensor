@@ -8,4 +8,6 @@ struct TemperatureControlState {
     bool controlEnabled = false;
     uint32_t sequence = 0;
     unsigned long receivedAtMs = 0;
+    // Local socket identity; never serialized onto the gateway protocol.
+    uint32_t connectionGeneration = 0;
 };

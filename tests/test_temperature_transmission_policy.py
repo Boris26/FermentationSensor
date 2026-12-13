@@ -8,7 +8,8 @@ import unittest
 
 
 ROOT = Path(__file__).parents[1]
-MAIN = (ROOT / "src/main.cpp").read_text()
+MAIN = (ROOT / "src/app/SensorSessionCoordinator.cpp").read_text()
+GATEWAY = (ROOT / "src/app/GatewayConnectionManager.cpp").read_text()
 
 
 class TemperatureTransmissionPolicyTests(unittest.TestCase):
@@ -84,18 +85,18 @@ class TemperatureTransmissionPolicyTests(unittest.TestCase):
         subprocess.run([str(self.executable)], check=True)
 
     def test_only_successful_enqueue_updates_policy(self):
-        send = MAIN.index("if (measurementOutbox.enqueueTemperature(")
+        send = MAIN.index("if (equivalentReconnectSnapshot || _transport.bufferTemperature(")
         record = MAIN.index(
-            "temperatureTransmissionPolicy.recordQueuedMeasurement(", send
+            "_temperaturePolicy.recordQueuedMeasurement(", send
         )
         self.assertLess(send, record)
 
     def test_registration_ack_edge_requests_current_measurement(self):
-        self.assertIn("serverRegistered &&\n            !serverWasRegistered", MAIN)
-        self.assertIn(".requestCurrentMeasurement();", MAIN)
+        self.assertIn("registered && !_serverWasRegistered", GATEWAY)
+        self.assertIn("_temperaturePolicy.requestCurrentMeasurement();", GATEWAY)
 
     def test_pause_resume_does_not_force_transmission(self):
-        button = MAIN.index("measurementSession.handleButtonPress();")
+        button = MAIN.index("_session.handleButtonPress();")
         button_flow = MAIN[button:]
         self.assertNotIn("requestCurrentMeasurement", button_flow)
 

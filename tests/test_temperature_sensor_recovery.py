@@ -2,6 +2,8 @@
 from pathlib import Path
 import unittest
 
+from test_temperature_cancellation import run_cancellation_scenario
+
 ROOT = Path(__file__).parents[1]
 CONFIG = (ROOT / "include/config/Config.h").read_text()
 COORDINATOR = (ROOT / "src/app/SensorSessionCoordinator.cpp").read_text()
@@ -26,11 +28,9 @@ class TemperatureSensorRecoveryTests(unittest.TestCase):
         )
 
     def test_boot_and_recovery_request_real_async_measurement(self):
-        self.assertGreaterEqual(TEMPERATURE.count("_immediateMeasurementRequested = true;"), 3)
-        refresh = TEMPERATURE.index("void TemperatureSensor::refresh()")
-        self.assertIn("_measurementAttempted = false;", TEMPERATURE[refresh:])
-        self.assertIn("_lastMeasurementValid = false;", TEMPERATURE[refresh:])
-        self.assertIn("_immediateMeasurementRequested = true;", TEMPERATURE[refresh:])
+        for scenario in ("boot-health-survives", "refresh-health-survives", "reset-health-survives"):
+            with self.subTest(scenario=scenario):
+                run_cancellation_scenario(scenario)
 
 
 if __name__ == "__main__":

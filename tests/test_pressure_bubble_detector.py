@@ -9,7 +9,7 @@ import unittest
 
 ROOT = Path(__file__).parents[1]
 CONFIG = (ROOT / "include/config/Config.h").read_text()
-MAIN = (ROOT / "src/main.cpp").read_text()
+MAIN = (ROOT / "src/app/SensorSessionCoordinator.cpp").read_text()
 PRESSURE = (ROOT / "src/sensors/PressureSensor.cpp").read_text()
 CLIENT = (ROOT / "src/network/ServerClient.cpp").read_text()
 
@@ -175,10 +175,10 @@ class PressureBubbleDetectorTests(unittest.TestCase):
             self.assertIn(setting, sensor_config)
 
     def test_session_edges_control_pressure_processing(self):
-        button = MAIN.index("measurementSession.handleButtonPress();")
+        button = MAIN.index("_session.handleButtonPress();")
         flow = MAIN[button:]
-        self.assertIn("pressureSensor.onSessionRunning();", flow)
-        self.assertIn("pressureSensor.onSessionPaused();", flow)
+        self.assertIn("_pressureSensor.onSessionRunning();", flow)
+        self.assertIn("_pressureSensor.onSessionPaused();", flow)
 
     def test_diagnostics_and_gateway_protocol_are_separate(self):
         self.assertIn('Serial.print("PRESSURE_CALIBRATED,baseline=");', PRESSURE)

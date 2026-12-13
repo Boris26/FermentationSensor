@@ -41,6 +41,7 @@ private:
     void queueTemperatureIfEligible(bool sequenceReady, bool newMeasurement);
     void handleStopMeasurementRequests();
     void handleMeasurementAssignments();
+    void applyMeasurementAssignment(const String& beerId);
     void handleRegistrationEstablished();
     void handleTemperatureRequest(bool sequenceReady);
     bool publishMeasurementState(MeasurementState state, bool force = false);

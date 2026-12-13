@@ -3,6 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from test_temperature_cancellation import run_cancellation_scenario
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -12,9 +14,9 @@ class RequestedTemperatureTests(unittest.TestCase):
         client = (ROOT / "src/network/ServerClient.cpp").read_text()
         coordinator = (ROOT / "src/app/SensorSessionCoordinator.cpp").read_text()
 
-        request = client[client.index('if (type == "REQUEST_TEMPERATURE_MEASUREMENT")'):]
+        request = client[client.index('if (type.stringEquals("REQUEST_TEMPERATURE_MEASUREMENT"))'):]
         request = request[:request.index("        return;", request.index("requestId"))]
-        self.assertIn('parseStringField(message, "requestId", requestId)', request)
+        self.assertIn('root.member("requestId").copyString', request)
         self.assertNotIn('"beerId"', request)
         self.assertNotIn("finishedBeerId", request)
         self.assertIn("SENSOR_BUSY", request)
@@ -40,10 +42,7 @@ class RequestedTemperatureTests(unittest.TestCase):
         self.assertIn('message += "null"', sender)
 
     def test_session_reset_does_not_cancel_requested_temperature(self):
-        coordinator = (ROOT / "src/app/SensorSessionCoordinator.cpp").read_text()
-        reset = coordinator[coordinator.index("void SensorSessionCoordinator::resetSessionRuntime"):] 
-        self.assertNotIn("MONITORING_INACTIVE", reset)
-        self.assertNotIn("cancelImmediateMeasurementRequest", reset)
+        run_cancellation_scenario("on-demand-during-stop")
 
     def test_real_temperature_routine_serializes_conversions_and_preserves_automatic_schedule(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -31,7 +31,8 @@ bool MeasurementOutbox::enqueueTemperature(
     float ambientTemperature,
     bool pressureAvailable,
     float pressurePa,
-    uint32_t measuredAtMs
+    uint32_t measuredAtMs,
+    uint32_t pressureValidForMs
 )
 {
     OutboxEntry entry = {};
@@ -43,6 +44,7 @@ bool MeasurementOutbox::enqueueTemperature(
     entry.payload.temperature.pressurePa = pressurePa;
     entry.payload.temperature.beerTemperatureValid = true;
     entry.payload.temperature.ambientTemperatureValid = true;
+    entry.payload.temperature.pressureValidForMs = pressureValidForMs;
     return enqueue(entry);
 }
 

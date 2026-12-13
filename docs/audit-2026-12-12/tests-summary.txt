@@ -1,0 +1,59 @@
+Run: 156; failures: 9; errors: 20; skipped: 0
+FAIL test_initial_session_measurement.InitialSessionMeasurementTests.test_stop_cancels_unconsumed_request
+AssertionError: '_temperatureSensor.cancelImmediateMeasurementRequest();' not found in 'void SensorSessionCoordinator::resetSessionRuntime(bool clearAssignment)\n{\n    const MeasurementState previousState = _session.getState();\n    _session.stop();
+FAIL test_nano_esp32_port.NanoEsp32PortTests.test_documented_pin_mapping_and_led_recovery
+AssertionError: 'MEASUREMENT_BUTTON_PIN = D3' not found in '#pragma once\n\n#include <stddef.h>\n#include <stdint.h>\n#ifdef ARDUINO\n#include <Arduino.h>\n#include "network/SerialLogger.h"\n#endif\n#include "config/SensorConfig.h"\n\n\nconstexpr cha
+FAIL test_network_architecture.NetworkArchitectureTests.test_failed_initial_cache_enters_discovery
+AssertionError: 'cachedEndpointPending\n            ? 1' not found in '#include <Arduino.h>\n\n#include "app/FermentationSensorApplication.h"\n\nFermentationSensorApplication application;\n\nvoid setup()\n{\n    application.begin();\n}\n\nvoid loop()
+FAIL test_network_architecture.NetworkArchitectureTests.test_invalid_cache_enters_discovery
+AssertionError: '} else {\n            gatewayDiscovery.start();' not found in '#include <Arduino.h>\n\n#include "app/FermentationSensorApplication.h"\n\nFermentationSensorApplication application;\n\nvoid setup()\n{\n    application.begin();\n}\n\nvo
+FAIL test_network_architecture.NetworkArchitectureTests.test_no_service_times_out_non_blocking
+AssertionError: 'GATEWAY_DISCOVERY_RETRY_INTERVAL_MS' not found in '#include <Arduino.h>\n\n#include "app/FermentationSensorApplication.h"\n\nFermentationSensorApplication application;\n\nvoid setup()\n{\n    application.begin();\n}\n\nvoid loop()\n{
+FAIL test_network_architecture.NetworkArchitectureTests.test_successful_cache_does_not_discover
+AssertionError: 'if (serverClient.isRegistered()) cachedEndpointPending = false;' not found in '#include <Arduino.h>\n\n#include "app/FermentationSensorApplication.h"\n\nFermentationSensorApplication application;\n\nvoid setup()\n{\n    application.b
+FAIL test_network_disconnect_diagnostics.NetworkDisconnectDiagnosticTests.test_failed_wifi_connect_logs_native_status
+AssertionError: 'WIFI_CONNECT_ATTEMPT' not found in '#include "network/NetworkManager.h"\n#include "network/SerialLogger.h"\n\n#include <WiFi.h>\n#include <cstring>\n\nnamespace\n{\nconstexpr unsigned long CONNECTION_RETRY_INTERVAL_MS = 10000;\nconst
+FAIL test_storage_maintenance.StorageMaintenanceArchitectureTests.test_command_remains_available_in_normal_loop
+AssertionError: 'updateStorageMaintenanceCommand();' not found in '\n{\n    application.update();\n}\n'
+FAIL test_temperature_transmission_policy.TemperatureTransmissionPolicyTests.test_registration_ack_edge_requests_current_measurement
+AssertionError: 'serverRegistered &&\n            !serverWasRegistered' not found in '#include <Arduino.h>\n\n#include "app/FermentationSensorApplication.h"\n\nFermentationSensorApplication application;\n\nvoid setup()\n{\n    application.begin();\n}
+ERROR test_measurement_outbox.MeasurementOutboxTests.test_main_transfers_ownership_only_after_enqueue
+ValueError: substring not found
+ERROR test_measurement_runtime_state.MeasurementRuntimeStateTests.test_reconnect_transport_does_not_mutate_measurement_session
+ValueError: substring not found
+ERROR setUpClass (test_measurement_sequence_allocator.MeasurementSequenceAllocatorTests)
+subprocess.CalledProcessError: Command '['g++', '-std=c++11', '-Wall', '-Wextra', '-Werror', '-I', '/home/boris/Entwicklung/FermentationSensor/include', '/tmp/tmpo14pvorb/sequence_test.cpp', '/home/boris/Entwicklung/FermentationSensor/src/network/Mea
+ERROR test_measurement_stop.MeasurementStopTests.test_session_stop_is_idempotent_and_button_transitions_are_unchanged
+subprocess.CalledProcessError: Command '['g++', '-std=c++11', '-Wall', '-Wextra', '-Werror', '-I', '/tmp/tmpb_nem2ww', '-I', '/home/boris/Entwicklung/FermentationSensor/include', '/tmp/tmpb_nem2ww/session.cpp', '/home/boris/Entwicklung/FermentationSe
+ERROR test_measurement_stop.MeasurementStopTests.test_stop_resets_every_session_runtime_component_before_ack
+ValueError: substring not found
+ERROR test_network_architecture.NetworkArchitectureTests.test_discovered_endpoint_replaces_cache_before_connect
+ValueError: substring not found
+ERROR test_network_architecture.NetworkArchitectureTests.test_no_socket_or_discovery_work_without_wifi
+ValueError: substring not found
+ERROR test_network_architecture.NetworkArchitectureTests.test_runtime_endpoint_retried_before_rediscovery
+ValueError: substring not found
+ERROR test_network_architecture.NetworkArchitectureTests.test_valid_cache_is_loaded_and_tried_first
+ValueError: substring not found
+ERROR test_pressure_bubble_detector.PressureBubbleDetectorTests.test_session_edges_control_pressure_processing
+ValueError: substring not found
+ERROR test_pressure_diagnostics.PressureDiagnosticsTests.test_pressure_sampling_remains_running_session_only
+ValueError: substring not found
+ERROR test_storage_maintenance.StorageMaintenanceArchitectureTests.test_compact_command_runs_maintenance_exactly_once
+IndexError: list index out of range
+ERROR test_storage_maintenance.StorageMaintenanceArchitectureTests.test_factory_reset_and_compaction_are_separate
+IndexError: list index out of range
+ERROR test_storage_maintenance.StorageMaintenanceArchitectureTests.test_maintenance_is_announced_only_after_sequence_failure
+IndexError: list index out of range
+ERROR test_storage_maintenance.StorageMaintenanceArchitectureTests.test_runtime_reset_does_not_call_flash
+IndexError: list index out of range
+ERROR test_storage_maintenance.StorageMaintenanceArchitectureTests.test_storage_command_is_only_processed_while_sequence_storage_failed
+IndexError: list index out of range
+ERROR test_storage_maintenance.StorageMaintenanceArchitectureTests.test_success_restarts_instead_of_reusing_allocator
+IndexError: list index out of range
+ERROR test_storage_maintenance.StorageMaintenanceArchitectureTests.test_wrong_complete_command_is_ignored
+IndexError: list index out of range
+ERROR test_temperature_transmission_policy.TemperatureTransmissionPolicyTests.test_only_successful_enqueue_updates_policy
+ValueError: substring not found
+ERROR test_temperature_transmission_policy.TemperatureTransmissionPolicyTests.test_pause_resume_does_not_force_transmission
+ValueError: substring not found

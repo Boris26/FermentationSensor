@@ -16,17 +16,12 @@ class MeasurementStopTests(unittest.TestCase):
     def test_session_stop_is_idempotent_and_button_transitions_are_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
-            (directory / "Arduino.h").write_text(textwrap.dedent("""
-                #pragma once
-                struct SerialStub { void println(const char*) {} };
-                extern SerialStub Serial;
-            """))
             harness = directory / "session.cpp"
             harness.write_text(textwrap.dedent("""
                 #include "session/MeasurementSession.h"
                 #include "Arduino.h"
                 #include <cassert>
-                SerialStub Serial;
+                HostSerial Serial;
                 int main() {
                     MeasurementSession session;
                     session.begin();
@@ -42,13 +37,16 @@ class MeasurementStopTests(unittest.TestCase):
                     session.stop();
                     session.stop();
                     assert(session.getState() == MeasurementState::IDLE);
+                    assert(Serial.output.find("Measurement state: RUNNING") != std::string::npos);
+                    assert(Serial.output.find("Measurement state: PAUSED") != std::string::npos);
                     return 0;
                 }
             """))
             executable = directory / "session"
             subprocess.run([
                 "g++", "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(directory), "-I", str(ROOT / "include"), str(harness),
+                "-I", str(ROOT / "tests/support/arduino"), "-I", str(ROOT / "include"), str(harness),
+                str(ROOT / "tests/support/arduino/SerialLoggerStub.cpp"),
                 str(ROOT / "src/session/MeasurementSession.cpp"), "-o", str(executable)
             ], check=True)
             subprocess.run([str(executable)], check=True)
@@ -68,7 +66,7 @@ class MeasurementStopTests(unittest.TestCase):
             "_transport.resetRuntimeState();",
             "_temperaturePolicy.resetRuntimeState();",
             "_pressureSensor.onSessionStopped();",
-            "_fermentationStarter.resetSession();",
+            "_temperatureController.clearControlState();",
             "_status.showMeasurementState(MeasurementState::IDLE);",
         ]
         positions = [reset.index(operation) for operation in operations]
@@ -78,7 +76,7 @@ class MeasurementStopTests(unittest.TestCase):
                         stop.index("_serverClient.sendStopMeasurementAck();"))
 
     def test_protocol_ack_and_connection_are_preserved(self):
-        self.assertIn('type == "STOP_MEASUREMENT"', CLIENT)
+        self.assertIn('type.stringEquals("STOP_MEASUREMENT")', CLIENT)
         self.assertIn('"{\\"type\\":\\"STOP_MEASUREMENT_ACK\\"}"', CLIENT)
         stop = COORDINATOR[COORDINATOR.index(
             "void SensorSessionCoordinator::handleStopMeasurementRequests()"

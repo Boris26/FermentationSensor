@@ -36,7 +36,8 @@ class FermentationStartTests(unittest.TestCase):
             "_serverClient.takeMeasurementAcknowledgement(acknowledgedSequence)",
             TRANSPORT,
         )
-        self.assertIn('consume("\\\"MEASUREMENT_ACK\\\"")', CLIENT)
+        self.assertIn('type.stringEquals("MEASUREMENT_ACK")', CLIENT)
+        self.assertIn('root.member("sequence").unsignedInteger(sequence)', CLIENT)
 
 
 if __name__ == "__main__":

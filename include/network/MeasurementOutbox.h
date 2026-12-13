@@ -23,9 +23,11 @@ struct TemperatureMeasurementPayload
     float beerTemperature;
     float ambientTemperature;
     float pressurePa;
-    bool pressureAvailable;
+    bool pressureAvailable; // Valid snapshot at capture, not sensor initialization.
     bool beerTemperatureValid;
     bool ambientTemperatureValid;
+    // Remaining pressure lifetime at capturedAtMs; internal, never on the wire.
+    uint32_t pressureValidForMs;
 };
 
 struct BubbleActivityPayload
@@ -64,7 +66,8 @@ public:
         float ambientTemperature,
         bool pressureAvailable,
         float pressurePa,
-        uint32_t measuredAtMs
+        uint32_t measuredAtMs,
+        uint32_t pressureValidForMs = 0
     );
     bool enqueueBubbleActivity(const BubbleActivityWindow& window);
 

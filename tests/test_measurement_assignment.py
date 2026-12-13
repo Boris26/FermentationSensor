@@ -11,26 +11,26 @@ COORDINATOR = (ROOT / "src/app/SensorSessionCoordinator.cpp").read_text()
 
 class MeasurementAssignmentTests(unittest.TestCase):
     def test_protocol_parses_assignment_and_echoes_exact_safe_id(self):
-        self.assertIn('type == "ASSIGN_MEASUREMENT"', CLIENT)
-        self.assertIn('parseStringField(message, "beerId", beerId)', CLIENT)
+        self.assertIn('type.stringEquals("ASSIGN_MEASUREMENT")', CLIENT)
+        self.assertIn('root.member("beerId").copyString', CLIENT)
         self.assertIn('"ASSIGN_MEASUREMENT_ACK\\\",\\\"beerId\\\":\\\""', CLIENT)
         self.assertIn("sendAssignMeasurementAck(beerId)", COORDINATOR)
 
     def test_assignment_id_validation_is_retained(self):
         self.assertIn("isSafeFinishedBeerId", CLIENT_HEADER)
-        self.assertIn("!isSafeFinishedBeerId(beerId)", CLIENT)
+        self.assertIn("!isSafeFinishedBeerId(String(id))", CLIENT)
         self.assertIn("if (value.isEmpty()) return false;", CLIENT)
         self.assertIn("c == '-' || c == '_'", CLIENT)
 
-    def test_idle_same_id_is_idempotent_but_changed_id_is_reset(self):
+    def test_same_id_is_idempotent_in_every_state_but_changed_id_is_reset(self):
         assignment = COORDINATOR[COORDINATOR.index(
             "void SensorSessionCoordinator::handleMeasurementAssignments()"
         ):COORDINATOR.index(
             "void SensorSessionCoordinator::resetSessionRuntime(bool clearAssignment)"
         )]
-        self.assertIn("_session.getState() == MeasurementState::IDLE", assignment)
-        self.assertIn("_serverClient.finishedBeerId() == beerId", assignment)
-        self.assertIn("if (!unchangedIdleAssignment)", assignment)
+        self.assertNotIn("unchangedIdleAssignment", assignment)
+        self.assertIn("if (_serverClient.finishedBeerId() == beerId) return;", assignment)
+        self.assertIn("applyMeasurementAssignment(beerId)", assignment)
         self.assertIn("resetSessionRuntime(true);", assignment)
         self.assertIn("assignFinishedBeerContext(beerId)", assignment)
 
@@ -59,14 +59,17 @@ class MeasurementAssignmentTests(unittest.TestCase):
         self.assertNotIn("requestReconnect", assignment)
         self.assertNotIn("requestStart", assignment)
         self.assertNotIn("handleButtonPress", assignment)
-        self.assertIn("session remains IDLE", assignment)
+        self.assertIn("Measurement assignment accepted.", assignment)
 
-    def test_register_ack_still_uses_optional_shared_assignment_setter(self):
+    def test_register_ack_reconciles_through_pending_assignment(self):
         registration = CLIENT[CLIENT.index(
-            'if (type == "REGISTER_SENSOR_ACK")'
-        ):CLIENT.index('if (type == "STOP_MEASUREMENT")')]
-        self.assertIn('parseStringField(message, "beerId", finishedBeerId)', registration)
-        self.assertIn("assignFinishedBeerContext(finishedBeerId)", registration)
+            'if (type.stringEquals("REGISTER_SENSOR_ACK"))'
+        ):CLIENT.index('if (type.stringEquals("STOP_MEASUREMENT"))')]
+        self.assertIn('root.member("beerId")', registration)
+        self.assertIn('assignment.exists()', registration)
+        self.assertIn('assignment.copyString', registration)
+        self.assertIn("queueMeasurementAssignment(finishedBeerId, false)", registration)
+        self.assertNotIn("assignFinishedBeerContext(finishedBeerId)", registration)
         self.assertIn("_registered = true;", registration)
 
 

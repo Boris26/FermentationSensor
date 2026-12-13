@@ -18,6 +18,9 @@ public:
     void applyConfig(const SensorConfig& config);
 
     bool isAvailable() const;
+    bool hasFreshMeasurement(unsigned long nowMs) const;
+    unsigned long lastSuccessfulMeasurementMs() const;
+    unsigned long measurementMaxAgeMs() const;
     float getPressurePa() const;
     bool hasReadAttempted() const;
     bool isLastReadValid() const;
@@ -32,6 +35,8 @@ private:
     bool _available = false;
     bool _readAttempted = false;
     bool _lastReadValid = false;
+    bool _measurementValid = false;
+    unsigned long _lastSuccessfulMeasurementMs = 0;
     Lwlp5000ReadError _lastReadError = Lwlp5000ReadError::NOT_INITIALIZED;
     float _pressurePa = 0.0f;
     Lwlp5000Driver _driver;

@@ -106,6 +106,7 @@ void SensorSessionCoordinator::queueTemperatureIfEligible(
         !_sensorsReady || !_session.isRunning()) return;
 
     const bool forceInitialMeasurement = _initialMeasurementPending;
+    if (forceInitialMeasurement && !_temperatureSensor.isSessionMeasurementReady()) return;
     if (!forceInitialMeasurement && !_temperaturePolicy.shouldSend(
             _temperatureSensor.getBeerTemperature(),
             _temperatureSensor.getAmbientTemperature()
@@ -117,16 +118,20 @@ void SensorSessionCoordinator::queueTemperatureIfEligible(
         _temperaturePolicy.isCurrentMeasurementRequested() &&
         _transport.lastTemperatureIsEquivalent(beer, ambient);
     if (equivalentReconnectSnapshot || _transport.bufferTemperature(
-        beer, ambient, _pressureSensor.isAvailable(),
-        _pressureSensor.getPressurePa(), static_cast<uint32_t>(millis())
+        beer, ambient, static_cast<uint32_t>(millis())
     )) {
         _temperaturePolicy.recordQueuedMeasurement(beer, ambient);
+        if (forceInitialMeasurement) _temperatureSensor.acknowledgeSessionMeasurement();
         _initialMeasurementPending = false;
     }
 }
 
 void SensorSessionCoordinator::updateMeasurements(bool sequenceReady)
 {
+    handleStopMeasurementRequests();
+    // Reconcile before capturing or replying with any measurements on the new
+    // socket, including registrations carrying a changed/removed assignment.
+    handleMeasurementAssignments();
     handleTemperatureRequest(sequenceReady);
     const bool wasConverting = _temperatureSensor.isConversionInProgress();
     const bool newMeasurement = _temperatureSensor.update(
@@ -191,9 +196,9 @@ void SensorSessionCoordinator::updateInput()
 
 void SensorSessionCoordinator::updateSessionInput()
 {
-    handleRegistrationEstablished();
     handleStopMeasurementRequests();
     handleMeasurementAssignments();
+    handleRegistrationEstablished();
     if (_sessionInitialized && _button.wasPressed()) {
         _session.handleButtonPress();
         const MeasurementState current = _session.getState();
@@ -258,27 +263,30 @@ void SensorSessionCoordinator::handleStopMeasurementRequests()
 void SensorSessionCoordinator::handleMeasurementAssignments()
 {
     String beerId;
-    while (_serverClient.takeMeasurementAssignment(beerId)) {
-        const bool unchangedIdleAssignment =
-            _session.getState() == MeasurementState::IDLE &&
-            _serverClient.finishedBeerId() == beerId;
-
-        if (!unchangedIdleAssignment) {
-            // Also reset an IDLE assignment change: detector and buffered
-            // measurement history must never cross the beer boundary.
-            resetSessionRuntime(true);
-            if (!_serverClient.assignFinishedBeerContext(beerId)) continue;
-        }
-
-        _serverClient.sendAssignMeasurementAck(beerId);
-        Serial.println("Measurement assignment accepted; session remains IDLE.");
+    bool acknowledgementRequired = false;
+    while (_serverClient.takeMeasurementAssignment(beerId, acknowledgementRequired)) {
+        applyMeasurementAssignment(beerId);
+        if (acknowledgementRequired) _serverClient.sendAssignMeasurementAck(beerId);
+        Serial.println("Measurement assignment accepted.");
     }
+}
+
+void SensorSessionCoordinator::applyMeasurementAssignment(const String& beerId)
+{
+    if (_serverClient.finishedBeerId() == beerId) return;
+    Serial.print("MEASUREMENT_ASSIGNMENT_CHANGED from=");
+    Serial.print(_serverClient.finishedBeerId());
+    Serial.print(" to="); Serial.println(beerId);
+    // One existing reset path for both ASSIGN and registration reconciliation.
+    resetSessionRuntime(true);
+    if (!beerId.isEmpty()) _serverClient.assignFinishedBeerContext(beerId);
 }
 
 void SensorSessionCoordinator::resetSessionRuntime(bool clearAssignment)
 {
     const MeasurementState previousState = _session.getState();
     _session.stop();
+    _temperatureSensor.cancelImmediateMeasurementRequest();
     _transport.resetRuntimeState();
     _temperaturePolicy.resetRuntimeState();
     _pressureSensor.onSessionStopped();

@@ -1,5 +1,6 @@
 from pathlib import Path
 import unittest
+import configparser
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -8,7 +9,10 @@ class NanoEsp32PortTests(unittest.TestCase):
         pio = (ROOT / "platformio.ini").read_text()
         self.assertIn("[env:nanoesp32]", pio)
         self.assertIn("board = arduino_nano_esp32", pio)
-        self.assertIn("platform = espressif32", pio)
+        parsed = configparser.ConfigParser()
+        parsed.read_string(pio)
+        self.assertEqual([name for name in parsed.sections() if name.startswith("env:")], ["env:nanoesp32"])
+        self.assertEqual(parsed["env:nanoesp32"]["platform"], "platformio/espressif32@7.1.2")
         self.assertNotIn("raspberrypi", pio.lower())
 
     def test_native_wifi_and_nvs(self):

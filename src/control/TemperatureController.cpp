@@ -20,10 +20,31 @@ void TemperatureController::applyConfig(const SensorConfig& config)
     _config = config;
 }
 
-void TemperatureController::setControlState(const TemperatureControlState& state)
+void TemperatureController::setGatewaySession(uint32_t generation, bool registered)
 {
+    const bool newSession = !_gatewaySessionKnown || generation != _connectionGeneration;
+    if (newSession || !registered) {
+        clearControlState();
+        applyHeating(false, millis());
+    }
+    if (newSession) {
+        _hasControlSequence = false;
+        _latestControlSequence = 0;
+    }
+    _connectionGeneration = generation;
+    _gatewaySessionKnown = true;
+    _gatewayRegistered = registered;
+}
+
+bool TemperatureController::setControlState(const TemperatureControlState& state)
+{
+    if (!_gatewayRegistered || state.connectionGeneration != _connectionGeneration ||
+        (_hasControlSequence && state.sequence <= _latestControlSequence)) return false;
     _controlState = state;
     _hasControlState = true;
+    _latestControlSequence = state.sequence;
+    _hasControlSequence = true;
+    return true;
 }
 
 void TemperatureController::clearControlState()
@@ -58,6 +79,7 @@ void TemperatureController::update(unsigned long nowMs, bool measurementPaused, 
     }
 
     if (!gatewayConnected) {
+        setGatewaySession(_connectionGeneration, false);
         _safetyReason = HeatingSafetyReason::GATEWAY_DISCONNECTED;
         applyHeating(false, nowMs);
         return;

@@ -28,8 +28,8 @@ class NetworkDisconnectDiagnosticTests(unittest.TestCase):
         self.assertIn("WIFI_RSSI rssi=", NETWORK)
 
     def test_failed_wifi_connect_logs_native_status(self):
-        for token in ("WIFI_CONNECT_FAILED", "WIFI_CONNECT_ATTEMPT",
-                      "statusBefore=", "attemptAgeMs=",
+        for token in ("WIFI_CONNECT_FAILED", "WIFI_CONNECT_SELECTED", "WIFI_CONNECT_FALLBACK",
+                      "status=", "attemptAgeMs=",
                       "wifiStatusName"):
             self.assertIn(token, NETWORK)
 

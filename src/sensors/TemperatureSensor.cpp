@@ -131,6 +131,8 @@ void TemperatureSensor::begin()
     _beerDiagnosticUpdatePending = false;
     _measurementAttempted = false;
     _lastMeasurementValid = false;
+    if (_sessionMeasurementState == SessionMeasurementState::READY)
+        _sessionMeasurementState = SessionMeasurementState::WAITING_RESULT;
     _immediateMeasurementRequested = true;
 }
 
@@ -142,6 +144,7 @@ bool TemperatureSensor::update(bool onDemandRequested)
     if (!_conversionInProgress) {
         const unsigned long elapsedMs = now - _lastMeasurementMs;
         const bool automaticDue =
+            _sessionMeasurementState == SessionMeasurementState::START_PENDING ||
             _immediateMeasurementRequested || elapsedMs >= TEMPERATURE_INTERVAL_MS;
 
         if (!automaticDue) {
@@ -152,6 +155,10 @@ bool TemperatureSensor::update(bool onDemandRequested)
         }
 
         _conversionOnDemand = !automaticDue;
+        _conversionSessionMeasurement = automaticDue &&
+            _sessionMeasurementState != SessionMeasurementState::NONE;
+        if (_conversionSessionMeasurement || _sessionMeasurementState == SessionMeasurementState::READY)
+            _sessionMeasurementState = SessionMeasurementState::WAITING_RESULT;
         if (automaticDue) _lastMeasurementMs = now;
         _conversionTimeMs = getConversionTimeMs();
         _conversionInProgress = true;
@@ -257,6 +264,9 @@ bool TemperatureSensor::update(bool onDemandRequested)
         _measurementAttempted = true;
         _lastMeasurementValid = valid;
     }
+    if (_conversionSessionMeasurement &&
+        _sessionMeasurementState == SessionMeasurementState::WAITING_RESULT && valid)
+        _sessionMeasurementState = SessionMeasurementState::READY;
 
     return valid;
 }
@@ -269,13 +279,26 @@ void TemperatureSensor::requestImmediateMeasurement()
     if (!_conversionOnDemand) {
         _discardConversion = _conversionInProgress;
     }
-    _immediateMeasurementRequested = true;
+    _sessionMeasurementState = SessionMeasurementState::START_PENDING;
 }
 
 void TemperatureSensor::cancelImmediateMeasurementRequest()
 {
-    _immediateMeasurementRequested = false;
-    _discardConversion = _conversionInProgress;
+    _sessionMeasurementState = SessionMeasurementState::NONE;
+    // The physical bus remains busy until its normal deadline. Only a result
+    // started for the cancelled session request is obsolete. A running regular
+    // automatic/health conversion or independent on-demand reply remains usable.
+    _discardConversion = _conversionInProgress && _conversionSessionMeasurement;
+}
+
+bool TemperatureSensor::isSessionMeasurementReady() const
+{
+    return _sessionMeasurementState == SessionMeasurementState::READY;
+}
+
+void TemperatureSensor::acknowledgeSessionMeasurement()
+{
+    _sessionMeasurementState = SessionMeasurementState::NONE;
 }
 
 
@@ -503,6 +526,8 @@ void TemperatureSensor::refresh()
     _beerDiagnosticError = nullptr;
     _ambientDiagnosticUpdatePending = false;
     _beerDiagnosticUpdatePending = false;
+    if (_sessionMeasurementState == SessionMeasurementState::READY)
+        _sessionMeasurementState = SessionMeasurementState::WAITING_RESULT;
     _immediateMeasurementRequested = true;
 }
 

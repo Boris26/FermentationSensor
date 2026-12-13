@@ -73,7 +73,37 @@ int main() {
         self.assertIn('isLastMeasurementValid() const', TEMP_H)
 
     def test_boolean_parser_is_strict(self):
-        self.assertIn('== "true"', HTTP); self.assertIn('== "false"', HTTP)
+        source = r'''
+#include "network/BoundedJson.h"
+#include <cassert>
+#include <cstring>
+#include <initializer_list>
+int main() {
+    BoundedJson::Document document;
+    bool value = false;
+    const char* malformed = "{\"enabled\":trueXYZ}";
+    assert(!document.parse(malformed, std::strlen(malformed)));
+    for (const char* json : {"{\"enabled\":\"true\"}", "{\"enabled\":1}", "{\"enabled\":null}"}) {
+        assert(document.parse(json, std::strlen(json)));
+        assert(!document.root().member("enabled").boolean(value));
+    }
+    const char* valid = "{\"enabled\":true}";
+    assert(document.parse(valid, std::strlen(valid)));
+    assert(document.root().member("enabled").boolean(value) && value);
+    valid = "{\"enabled\":false}";
+    assert(document.parse(valid, std::strlen(valid)));
+    assert(document.root().member("enabled").boolean(value) && !value);
+}'''
+        with tempfile.TemporaryDirectory() as name:
+            directory = Path(name)
+            harness = directory / "booleans.cpp"
+            harness.write_text(source)
+            executable = directory / "booleans"
+            subprocess.run([
+                "g++", "-std=c++14", "-Wall", "-Wextra", "-Werror", "-I", str(ROOT / "include"),
+                str(harness), str(ROOT / "src/network/BoundedJson.cpp"), "-o", str(executable),
+            ], check=True)
+            subprocess.run([str(executable)], check=True)
 
     def test_page_is_self_contained_and_defaults_do_not_post(self):
         self.assertNotIn('https://cdn.', PAGE)

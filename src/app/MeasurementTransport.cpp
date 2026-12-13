@@ -50,13 +50,19 @@ void MeasurementTransport::printBuffered() const
 }
 
 bool MeasurementTransport::bufferTemperature(
-    float beer, float ambient, bool pressureAvailable, float pressure,
+    float beer, float ambient,
     uint32_t measuredAtMs
 )
 {
     const uint32_t previousDroppedCount = _outbox.droppedCount();
+    const uint32_t pressureAgeMs = measuredAtMs -
+        static_cast<uint32_t>(_pressureSensor.lastSuccessfulMeasurementMs());
+    const uint32_t maxAgeMs = _pressureSensor.measurementMaxAgeMs();
+    const bool pressureValid = _pressureSensor.hasFreshMeasurement(millis()) &&
+        pressureAgeMs <= maxAgeMs;
     if (!_outbox.enqueueTemperature(
-        beer, ambient, pressureAvailable, pressure, measuredAtMs
+        beer, ambient, pressureValid, _pressureSensor.getPressurePa(), measuredAtMs,
+        pressureValid ? maxAgeMs - pressureAgeMs : 0
     )) return false;
     printOverflowIfChanged(previousDroppedCount);
     printBuffered();
@@ -89,16 +95,30 @@ void MeasurementTransport::sendRequestedTemperature(
         beerValid ? beer : 0.0f,
         ambientValid ? ambient : 0.0f,
         _pressureSensor.getPressurePa(),
-        _pressureSensor.isAvailable(),
+        _pressureSensor.hasFreshMeasurement(millis()),
         beerValid,
-        ambientValid
+        ambientValid,
+        0
     };
+    if (measurement.payload.temperature.pressureAvailable) {
+        measurement.payload.temperature.pressureValidForMs =
+            _pressureSensor.measurementMaxAgeMs() -
+            (measurement.capturedAtMs -
+             static_cast<uint32_t>(_pressureSensor.lastSuccessfulMeasurementMs()));
+    }
     // Delivery belongs to this socket session and has no outbox retry.
-    _serverClient.sendMeasurement(measurement, measurement.capturedAtMs, requestId);
+    _serverClient.sendMeasurement(measurement, static_cast<uint32_t>(millis()), requestId);
 }
 
 void MeasurementTransport::resetRuntimeState()
 {
+    if (!_outbox.empty()) {
+        // A bounded summary avoids a long serial burst for a full outbox.
+        Serial.print("MEASUREMENT_OUTBOX_DISCARDED warning reason=session_reset count=");
+        Serial.print(_outbox.size());
+        Serial.print(" firstSequence="); Serial.print(_outbox.front().sequence);
+        Serial.print(" lastSequence="); Serial.println(_outbox.back().sequence);
+    }
     _outbox.resetRuntimeState();
     _reportedBubbleWindowDrops = 0;
     _reportedUnobservedWindows = 0;

@@ -129,6 +129,12 @@ void FermentationSensorApplication::update()
     const unsigned long portalMs = millis() - partStart;
     partStart = millis();
     _gatewayConnection.update();
+    // A generation catches a disconnect/reconnect even if both edges occur
+    // inside one gateway update. Never consume a grant from the old socket.
+    _temperatureController.setGatewaySession(
+        _serverClient.connectionGeneration(),
+        _serverClient.isConnected() && _serverClient.isRegistered()
+    );
     TemperatureControlState controlState;
     if (_serverClient.takeTemperatureControlState(controlState)) {
         _temperatureController.setControlState(controlState);

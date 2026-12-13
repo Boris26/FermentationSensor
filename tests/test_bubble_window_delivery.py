@@ -52,7 +52,9 @@ public:
     uint32_t droppedBubbleActivityWindowCount() const { return windows.droppedWindowCount(); }
     uint32_t unobservedBubbleActivityWindowCount() const { return windows.unobservedWindowCount(); }
     float getPressurePa() const { return 0; }
-    bool isAvailable() const { return true; }
+    bool hasFreshMeasurement(unsigned long) const { return false; }
+    unsigned long lastSuccessfulMeasurementMs() const { return 0; }
+    unsigned long measurementMaxAgeMs() const { return 300; }
 };
 ''',
 }

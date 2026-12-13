@@ -33,6 +33,7 @@ public:
     bool isActive() const;
     bool isPaused() const;
     bool hasCompletedWindow() const;
+    uint8_t completedWindowCount() const { return _completedCount; }
     const BubbleActivityWindow& completedWindow() const;
     void acknowledgeCompletedWindow();
     uint32_t completedWindowRevision() const;

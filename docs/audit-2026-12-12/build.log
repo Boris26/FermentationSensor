@@ -1,0 +1,156 @@
+Processing nanoesp32 (platform: espressif32; board: arduino_nano_esp32; framework: arduino)
+--------------------------------------------------------------------------------
+Verbose mode can be enabled via `-v, --verbose` option
+FermentationSensor firmware version: 1.0.0-5-g2353ec1
+CONFIGURATION: https://docs.platformio.org/page/boards/espressif32/arduino_nano_esp32.html
+PLATFORM: Espressif 32 (7.1.2) > Arduino Nano ESP32
+HARDWARE: ESP32S3 240MHz, 320KB RAM, 16MB Flash
+DEBUG: Current (cmsis-dap) External (cmsis-dap, dfu, esp-bridge, esp-builtin, esp-prog, iot-bus-jtag, jlink, minimodule, olimex-arm-usb-ocd, olimex-arm-usb-ocd-h, olimex-arm-usb-tiny-h, olimex-jtag-tiny, tumpa)
+PACKAGES: 
+ - framework-arduinoespressif32 @ 4.20017.260907+sha.dcc1105b 
+ - tool-dfuutil-arduino @ 1.11.0 
+ - tool-esptoolpy @ 2.41100.260830 (4.11.0) 
+ - toolchain-riscv32-esp @ 8.4.0+2021r2-patch5 
+ - toolchain-xtensa-esp32s3 @ 8.4.0+2021r2-patch5
+LDF: Library Dependency Finder -> https://bit.ly/configure-pio-ldf
+LDF Modes: Finder ~ chain, Compatibility ~ soft
+Found 36 compatible libraries
+Scanning dependencies...
+Dependency Graph
+|-- DallasTemperature @ 4.0.6
+|-- OneWire @ 2.3.8
+|-- ArduinoHttpClient @ 0.6.1
+|-- WiFi @ 2.0.0
+|-- Wire @ 2.0.0
+|-- Preferences @ 2.0.0
+Building in release mode
+Compiling .pio/build/nanoesp32/FrameworkArduinoVariant/dfu_callbacks.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduinoVariant/double_tap.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduinoVariant/io_pin_remap.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduinoVariant/variant.cpp.o
+/home/boris/.platformio/packages/framework-arduinoespressif32/variants/arduino_nano_nora/io_pin_remap.cpp:14:2: warning: #warning The Arduino API will use GPIO numbers for this build. [-Wcpp]
+ #warning The Arduino API will use GPIO numbers for this build.
+  ^~~~~~~
+Compiling .pio/build/nanoesp32/src/app/FermentationSensorApplication.cpp.o
+Compiling .pio/build/nanoesp32/src/app/GatewayConnectionManager.cpp.o
+Compiling .pio/build/nanoesp32/src/app/MeasurementTransport.cpp.o
+Compiling .pio/build/nanoesp32/src/app/RuntimeSensorConfigTarget.cpp.o
+Compiling .pio/build/nanoesp32/src/app/SensorSessionCoordinator.cpp.o
+Compiling .pio/build/nanoesp32/src/app/StatusController.cpp.o
+Compiling .pio/build/nanoesp32/src/app/StorageMaintenanceConsole.cpp.o
+Compiling .pio/build/nanoesp32/src/config/SensorConfig.cpp.o
+Compiling .pio/build/nanoesp32/src/config/SensorConfigService.cpp.o
+Compiling .pio/build/nanoesp32/src/control/SerialHeatingActuator.cpp.o
+Compiling .pio/build/nanoesp32/src/control/TemperatureController.cpp.o
+Compiling .pio/build/nanoesp32/src/device/DeviceIdentity.cpp.o
+Compiling .pio/build/nanoesp32/src/input/MeasurementButton.cpp.o
+Compiling .pio/build/nanoesp32/src/main.cpp.o
+Compiling .pio/build/nanoesp32/src/network/ConfigHttpServer.cpp.o
+Compiling .pio/build/nanoesp32/src/network/GatewayDiscovery.cpp.o
+Compiling .pio/build/nanoesp32/src/network/MeasurementOutbox.cpp.o
+Compiling .pio/build/nanoesp32/src/network/MeasurementSequenceAllocator.cpp.o
+Compiling .pio/build/nanoesp32/src/network/NetworkManager.cpp.o
+Compiling .pio/build/nanoesp32/src/network/RemoteLogger.cpp.o
+Compiling .pio/build/nanoesp32/src/network/SerialLogger.cpp.o
+Compiling .pio/build/nanoesp32/src/network/ServerClient.cpp.o
+Compiling .pio/build/nanoesp32/src/network/TemperatureTransmissionPolicy.cpp.o
+Compiling .pio/build/nanoesp32/src/network/WifiSetupPortal.cpp.o
+Compiling .pio/build/nanoesp32/src/output/ErrorLed.cpp.o
+Compiling .pio/build/nanoesp32/src/output/StatusLed.cpp.o
+Compiling .pio/build/nanoesp32/src/sensors/BubbleActivityAggregator.cpp.o
+Compiling .pio/build/nanoesp32/src/sensors/Lwlp5000Driver.cpp.o
+Compiling .pio/build/nanoesp32/src/sensors/PressureBubbleDetector.cpp.o
+Compiling .pio/build/nanoesp32/src/sensors/PressureSensor.cpp.o
+Compiling .pio/build/nanoesp32/src/sensors/TemperatureSensor.cpp.o
+Compiling .pio/build/nanoesp32/src/session/MeasurementSession.cpp.o
+Compiling .pio/build/nanoesp32/src/storage/FlashStorage.cpp.o
+Compiling .pio/build/nanoesp32/src/storage/GatewayEndpointStore.cpp.o
+Compiling .pio/build/nanoesp32/src/storage/MeasurementSequenceStore.cpp.o
+Compiling .pio/build/nanoesp32/src/storage/SensorConfigStore.cpp.o
+Compiling .pio/build/nanoesp32/src/storage/StorageMaintenance.cpp.o
+Compiling .pio/build/nanoesp32/src/storage/TemperatureSensorStore.cpp.o
+Compiling .pio/build/nanoesp32/src/storage/WifiCredentialStore.cpp.o
+Compiling .pio/build/nanoesp32/lib455/OneWire/OneWire.cpp.o
+Compiling .pio/build/nanoesp32/libbcd/DallasTemperature/DallasTemperature.cpp.o
+.pio/libdeps/nanoesp32/OneWire/OneWire.cpp:599:22: warning: extra tokens at end of #undef directive
+ #  undef noInterrupts() {portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;portENTER_CRITICAL(&mux)
+                      ^
+.pio/libdeps/nanoesp32/OneWire/OneWire.cpp:600:20: warning: extra tokens at end of #undef directive
+ #  undef interrupts() portEXIT_CRITICAL(&mux);}
+                    ^
+Compiling .pio/build/nanoesp32/liba4f/ArduinoHttpClient/HttpClient.cpp.o
+Compiling .pio/build/nanoesp32/liba4f/ArduinoHttpClient/URLEncoder.cpp.o
+Compiling .pio/build/nanoesp32/liba4f/ArduinoHttpClient/WebSocketClient.cpp.o
+Compiling .pio/build/nanoesp32/liba4f/ArduinoHttpClient/b64.cpp.o
+Compiling .pio/build/nanoesp32/liba4f/ArduinoHttpClient/utility/URLParser/http_parser.c.o
+Compiling .pio/build/nanoesp32/lib147/WiFi/WiFi.cpp.o
+Compiling .pio/build/nanoesp32/lib147/WiFi/WiFiAP.cpp.o
+Compiling .pio/build/nanoesp32/lib147/WiFi/WiFiClient.cpp.o
+Compiling .pio/build/nanoesp32/lib147/WiFi/WiFiGeneric.cpp.o
+Compiling .pio/build/nanoesp32/lib147/WiFi/WiFiMulti.cpp.o
+Compiling .pio/build/nanoesp32/lib147/WiFi/WiFiSTA.cpp.o
+Compiling .pio/build/nanoesp32/lib147/WiFi/WiFiScan.cpp.o
+Compiling .pio/build/nanoesp32/lib147/WiFi/WiFiServer.cpp.o
+Compiling .pio/build/nanoesp32/lib147/WiFi/WiFiUdp.cpp.o
+Compiling .pio/build/nanoesp32/lib70a/Wire/Wire.cpp.o
+Compiling .pio/build/nanoesp32/lib12f/Preferences/Preferences.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/Esp.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/FirmwareMSC.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/FunctionalInterrupt.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/HWCDC.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/HardwareSerial.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/IPAddress.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/IPv6Address.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/MD5Builder.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/Print.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/Stream.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/StreamString.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/Tone.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/USB.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/USBCDC.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/USBMSC.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/WMath.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/WString.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/base64.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/cbuf.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-adc.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-bt.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-cpu.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-dac.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-gpio.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-i2c-slave.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-i2c.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-ledc.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-matrix.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-misc.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-psram.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-rgb-led.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-rmt.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-sigmadelta.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-spi.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-time.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-timer.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-tinyusb.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-touch.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/esp32-hal-uart.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/firmware_msc_fat.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/libb64/cdecode.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/libb64/cencode.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/main.cpp.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/stdlib_noniso.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/wiring_pulse.c.o
+Compiling .pio/build/nanoesp32/FrameworkArduino/wiring_shift.c.o
+Archiving .pio/build/nanoesp32/libFrameworkArduino.a
+Indexing .pio/build/nanoesp32/libFrameworkArduino.a
+Linking .pio/build/nanoesp32/firmware.elf
+Retrieving maximum program size .pio/build/nanoesp32/firmware.elf
+Checking size .pio/build/nanoesp32/firmware.elf
+Advanced Memory Usage is available via "PlatformIO Home > Project Inspect"
+RAM:   [==        ]  18.3% (used 60116 bytes from 327680 bytes)
+Flash: [===       ]  27.6% (used 869369 bytes from 3145728 bytes)
+Building .pio/build/nanoesp32/firmware.bin
+esptool.py v4.11.0
+Creating esp32s3 image...
+Merged 2 ELF sections
+Successfully created esp32s3 image.
+========================= [SUCCESS] Took 16.61 seconds =========================

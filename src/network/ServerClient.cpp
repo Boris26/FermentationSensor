@@ -1,4 +1,5 @@
 #include "network/ServerClient.h"
+#include "network/BoundedJson.h"
 #include "config/Config.h"
 #include "session/MeasurementSession.h"
 #include <errno.h>
@@ -227,10 +228,18 @@ bool ServerClient::sendStopMeasurementAck()
     );
 }
 
-bool ServerClient::takeMeasurementAssignment(String& beerId)
+void ServerClient::queueMeasurementAssignment(const String& beerId, bool acknowledgementRequired)
+{
+    _pendingMeasurementAssignment = beerId;
+    _assignmentAcknowledgementRequired = acknowledgementRequired;
+    _hasPendingMeasurementAssignment = true;
+}
+
+bool ServerClient::takeMeasurementAssignment(String& beerId, bool& acknowledgementRequired)
 {
     if (!_hasPendingMeasurementAssignment) return false;
     beerId = _pendingMeasurementAssignment;
+    acknowledgementRequired = _assignmentAcknowledgementRequired;
     _pendingMeasurementAssignment = "";
     _hasPendingMeasurementAssignment = false;
     return true;
@@ -283,6 +292,9 @@ bool ServerClient::sendTemperatureRequestError(const String& requestId, const ch
 void ServerClient::clearFinishedBeerContext()
 {
     _finishedBeerId = "";
+    _hasMeasurementAcknowledgement = false;
+    _pendingTemperatureControlState = TemperatureControlState{};
+    _hasPendingTemperatureControlState = false;
 }
 
 const GatewayEndpoint& ServerClient::endpoint() const
@@ -437,6 +449,11 @@ void ServerClient::connect()
 
 
     _connected = true;
+    ++_connectionGeneration;
+    _pendingTemperatureControlState = TemperatureControlState{};
+    _hasPendingTemperatureControlState = false;
+    _latestTemperatureControlSequence = 0;
+    _hasTemperatureControlSequence = false;
 
     _registered = false;
 
@@ -483,6 +500,9 @@ void ServerClient::disconnect(const char* reason)
     _registered = false;
     _registrationEstablished = false;
     _pendingTemperatureRequest = "";
+    _pendingMeasurementAssignment = "";
+    _hasPendingMeasurementAssignment = false;
+    _assignmentAcknowledgementRequired = false;
     _lastTemperatureRequest = "";
     _pendingTemperatureControlState = TemperatureControlState{};
     _hasPendingTemperatureControlState = false;
@@ -752,76 +772,67 @@ void ServerClient::handleIncomingMessages()
 }
 
 
-void ServerClient::handleMessage(
-    const String& message
-)
+void ServerClient::handleMessage(const String& message)
 {
-    uint32_t acknowledgementSequence = 0;
+    BoundedJson::Document document;
+    if (!document.parse(message.c_str(), message.length(), MAX_WEBSOCKET_MESSAGE_SIZE) ||
+        !document.root().isObject() || !document.root().member("type").isString()) {
+        Serial.println("ServerClient: invalid JSON message.");
+        return;
+    }
+    const auto root = document.root();
+    const auto type = root.member("type");
 
-    if (parseMeasurementAcknowledgement(
-        message,
-        acknowledgementSequence
-    )) {
-        _measurementAcknowledgementSequence = acknowledgementSequence;
+    if (type.stringEquals("MEASUREMENT_ACK")) {
+        uint32_t sequence;
+        if (!root.member("sequence").unsignedInteger(sequence)) return;
+        _measurementAcknowledgementSequence = sequence;
         _hasMeasurementAcknowledgement = true;
         return;
     }
 
-    String type;
-
-    if (!parseMessageType(message, type)) {
-        Serial.println(
-            "ServerClient: invalid JSON message."
-        );
-
-        return;
-    }
-
-    if (type == "REGISTER_SENSOR_ACK") {
+    if (type.stringEquals("REGISTER_SENSOR_ACK")) {
         if (!_registered) {
             String finishedBeerId;
-            if (parseStringField(message, "beerId", finishedBeerId)) {
-                assignFinishedBeerContext(finishedBeerId);
+            const auto assignment = root.member("beerId");
+            if (assignment.exists()) {
+                char id[MAX_WEBSOCKET_MESSAGE_SIZE + 1];
+                if (!assignment.copyString(id, sizeof(id)) || !isSafeFinishedBeerId(String(id))) {
+                    Serial.println("ServerClient: invalid registration assignment.");
+                    return;
+                }
+                finishedBeerId = id;
             }
+            // Absence means unassigned in the existing gateway contract.
+            queueMeasurementAssignment(finishedBeerId, false);
             _registered = true;
             _registrationEstablished = true;
-
             _failedConnectionCycles = 0;
-
-
-            Serial.println(
-                "ServerClient: sensor registered."
-            );
-        }
-
-
-        return;
-    }
-
-    if (type == "STOP_MEASUREMENT") {
-        if (_pendingStopMeasurementRequests < 255) {
-            ++_pendingStopMeasurementRequests;
+            Serial.println("ServerClient: sensor registered.");
         }
         return;
     }
 
+    if (type.stringEquals("STOP_MEASUREMENT")) {
+        if (_pendingStopMeasurementRequests < 255) ++_pendingStopMeasurementRequests;
+        return;
+    }
 
-    if (type == "ASSIGN_MEASUREMENT") {
-        String beerId;
-        if (!parseStringField(message, "beerId", beerId) ||
-            !isSafeFinishedBeerId(beerId)) {
+    if (type.stringEquals("ASSIGN_MEASUREMENT")) {
+        char id[MAX_WEBSOCKET_MESSAGE_SIZE + 1];
+        if (!root.member("beerId").copyString(id, sizeof(id)) || !isSafeFinishedBeerId(String(id))) {
             Serial.println("ServerClient: invalid measurement assignment.");
             return;
         }
-        _pendingMeasurementAssignment = beerId;
-        _hasPendingMeasurementAssignment = true;
+        queueMeasurementAssignment(String(id), true);
         return;
     }
 
-    if (type == "REQUEST_TEMPERATURE_MEASUREMENT") {
-        String requestId;
-        if (!_registered || !parseStringField(message, "requestId", requestId) ||
-            !isCanonicalRequestId(requestId) || requestId == _lastTemperatureRequest) return;
+    if (type.stringEquals("REQUEST_TEMPERATURE_MEASUREMENT")) {
+        char id[37];
+        if (!_registered || !root.member("requestId").copyString(id, sizeof(id))) return;
+        const String requestId(id);
+        if (!isCanonicalRequestId(requestId) || requestId == _lastTemperatureRequest) return;
         if (!_pendingTemperatureRequest.isEmpty()) {
             sendTemperatureRequestError(requestId, "SENSOR_BUSY");
         } else {
@@ -831,20 +842,31 @@ void ServerClient::handleMessage(
         return;
     }
 
-    if (type == "TEMPERATURE_CONTROL_STATE") {
+    if (type.stringEquals("TEMPERATURE_CONTROL_STATE")) {
         TemperatureControlState state;
-        if (_registered && parseTemperatureControlState(message, state)) {
-            state.receivedAtMs = millis();
-            _pendingTemperatureControlState = state;
-            _hasPendingTemperatureControlState = true;
+        if (!_registered || !root.member("controlEnabled").boolean(state.controlEnabled) ||
+            !root.member("sequence").unsignedInteger(state.sequence)) return;
+        const auto target = root.member("targetTemperature");
+        if (!target.exists()) return;
+        if (!target.isNull()) {
+            double temperature;
+            if (!target.number(temperature)) return;
+            state.targetTemperatureC = static_cast<float>(temperature);
+            if (!std::isfinite(state.targetTemperatureC)) return;
+            state.targetTemperatureValid = true;
         }
+        // Only a new per-connection sequence may refresh the reception time.
+        if (_hasTemperatureControlSequence && state.sequence <= _latestTemperatureControlSequence) return;
+        _latestTemperatureControlSequence = state.sequence;
+        _hasTemperatureControlSequence = true;
+        state.receivedAtMs = millis();
+        state.connectionGeneration = _connectionGeneration;
+        _pendingTemperatureControlState = state;
+        _hasPendingTemperatureControlState = true;
         return;
     }
 
-    Serial.print(
-        "ServerClient: unknown message type: "
-    );
-    Serial.println(type);
+    Serial.println("ServerClient: unknown message type.");
 }
 
 bool ServerClient::isSafeFinishedBeerId(const String& value)
@@ -858,144 +880,14 @@ bool ServerClient::isSafeFinishedBeerId(const String& value)
     return true;
 }
 
-bool ServerClient::parseStringField(
-    const String& message,
-    const char* field,
-    String& value
-) const
-{
-    const String key = String("\"") + field + "\"";
-    int position = message.indexOf(key);
-    if (position < 0) return false;
-    position += key.length();
-
-    while (position < static_cast<int>(message.length()) &&
-           (message[position] == ' ' || message[position] == '\t' ||
-            message[position] == '\r' || message[position] == '\n')) ++position;
-    if (position >= static_cast<int>(message.length()) ||
-        message[position++] != ':') return false;
-    while (position < static_cast<int>(message.length()) &&
-           (message[position] == ' ' || message[position] == '\t' ||
-            message[position] == '\r' || message[position] == '\n')) ++position;
-    if (position >= static_cast<int>(message.length()) ||
-        message[position++] != '"') return false;
-
-    value = "";
-    while (position < static_cast<int>(message.length())) {
-        const char character = message[position++];
-        if (character == '"') return !value.isEmpty();
-        if (character == '\\' || static_cast<uint8_t>(character) < 0x20) {
-            value = "";
-            return false;
-        }
-        value += character;
-    }
-    value = "";
-    return false;
-}
-
-bool ServerClient::parseMeasurementAcknowledgement(
-    const String& message,
-    uint32_t& sequence
-) const
-{
-    size_t position = 0;
-    const auto skipWhitespace = [&message, &position]() {
-        while (position < message.length() &&
-               (message[position] == ' ' || message[position] == '\t' ||
-                message[position] == '\r' || message[position] == '\n')) ++position;
-    };
-    const auto consume = [&message, &position](const char* expected) {
-        size_t offset = 0;
-        while (expected[offset] != '\0') {
-            if (position >= message.length() ||
-                message[position++] != expected[offset++]) return false;
-        }
-        return true;
-    };
-
-    skipWhitespace();
-    if (!consume("{")) return false;
-    skipWhitespace();
-    if (!consume("\"type\"")) return false;
-    skipWhitespace();
-    if (!consume(":")) return false;
-    skipWhitespace();
-    if (!consume("\"MEASUREMENT_ACK\"")) return false;
-    skipWhitespace();
-    if (!consume(",")) return false;
-    skipWhitespace();
-    if (!consume("\"sequence\"")) return false;
-    skipWhitespace();
-    if (!consume(":")) return false;
-    skipWhitespace();
-    if (position >= message.length() ||
-        message[position] < '0' || message[position] > '9') return false;
-
-    uint32_t value = 0;
-    while (position < message.length() &&
-           message[position] >= '0' && message[position] <= '9') {
-        const uint8_t digit = static_cast<uint8_t>(message[position++] - '0');
-        if (value > (UINT32_MAX - digit) / 10U) return false;
-        value = value * 10U + digit;
-    }
-    skipWhitespace();
-    if (!consume("}")) return false;
-    skipWhitespace();
-    if (position != message.length()) return false;
-    sequence = value;
-    return true;
-}
-
-bool ServerClient::parseMessageType(
-    const String& message,
-    String& type
-) const
-{
-    size_t position = 0;
-    const auto skipWhitespace = [&message, &position]() {
-        while (position < message.length() &&
-               (message[position] == ' ' || message[position] == '\t' ||
-                message[position] == '\r' || message[position] == '\n')) ++position;
-    };
-    const auto readString = [&message, &position](String& value) {
-        if (position >= message.length() || message[position++] != '"') return false;
-        value = "";
-        while (position < message.length()) {
-            const char character = message[position++];
-            if (character == '"') return true;
-            if (character == '\\' || static_cast<uint8_t>(character) < 0x20) return false;
-            value += character;
-        }
-        return false;
-    };
-
-    skipWhitespace();
-    if (position >= message.length() || message[position++] != '{') return false;
-    skipWhitespace();
-    String key;
-    if (!readString(key) || key != "type") return false;
-    skipWhitespace();
-    if (position >= message.length() || message[position++] != ':') return false;
-    skipWhitespace();
-    if (!readString(type)) return false;
-    skipWhitespace();
-
-    // The discriminator is valid both for single-field registration ACKs and
-    // messages carrying further fields such as a measurement sequence.
-    if (position < message.length() && message[position] == ',') return true;
-    if (position >= message.length() || message[position++] != '}') return false;
-    skipWhitespace();
-    return position == message.length();
-}
-
 bool ServerClient::sendMeasurement(
     const OutboxEntry& measurement,
     uint32_t nowMs,
     const String& requestId
 )
 {
-    if (!_connected || !_registered || _webSocketClient == nullptr) {
+    if (!_connected || !_registered || _webSocketClient == nullptr ||
+        _hasPendingMeasurementAssignment) {
         return false;
     }
 
@@ -1018,7 +910,11 @@ bool ServerClient::sendMeasurement(
         } else {
             message += "null";
         }
-        if (measurement.payload.temperature.pressureAvailable) {
+        // Pressure expires independently of the queued temperature snapshot.
+        // Omission is already part of the existing optional-field contract.
+        if (measurement.payload.temperature.pressureAvailable &&
+            nowMs - measurement.capturedAtMs <=
+                measurement.payload.temperature.pressureValidForMs) {
             message += ",\"pressurePa\":";
             message += String(measurement.payload.temperature.pressurePa, 2);
         }
@@ -1090,6 +986,11 @@ bool ServerClient::takeMeasurementAcknowledgement(uint32_t& sequence)
 bool ServerClient::takeTemperatureControlState(TemperatureControlState& state)
 {
     if (!_hasPendingTemperatureControlState) return false;
+    if (!_connected || !_registered ||
+        _pendingTemperatureControlState.connectionGeneration != _connectionGeneration) {
+        _hasPendingTemperatureControlState = false;
+        return false;
+    }
     state = _pendingTemperatureControlState;
     _hasPendingTemperatureControlState = false;
     return true;
@@ -1099,52 +1000,4 @@ void ServerClient::clearTemperatureControlState()
 {
     _pendingTemperatureControlState = TemperatureControlState{};
     _hasPendingTemperatureControlState = false;
-}
-
-bool ServerClient::parseTemperatureControlState(
-    const String& message,
-    TemperatureControlState& state
-) const
-{
-    auto findValuePosition = [&message](const char* field, int& position) {
-        const String key = String("\"") + field + "\"";
-        position = message.indexOf(key);
-        if (position < 0) return false;
-        position = message.indexOf(':', position + key.length());
-        if (position < 0) return false;
-        ++position;
-        while (position < message.length() && (message[position] == ' ' || message[position] == '\t')) ++position;
-        return true;
-    };
-
-    int position;
-    if (!findValuePosition("controlEnabled", position)) return false;
-    if (message.substring(position, position + 4) == "true") state.controlEnabled = true;
-    else if (message.substring(position, position + 5) == "false") state.controlEnabled = false;
-    else return false;
-
-    state.targetTemperatureValid = false;
-    state.targetTemperatureC = 0.0f;
-    if (findValuePosition("targetTemperature", position) && message.substring(position, position + 4) != "null") {
-        char* end = nullptr;
-        const String tail = message.substring(position);
-        float value = strtof(tail.c_str(), &end);
-        if (end == tail.c_str()) return false;
-        state.targetTemperatureC = value;
-        state.targetTemperatureValid = isfinite(value);
-        if (!state.targetTemperatureValid) return false;
-    }
-
-    state.sequence = 0;
-    if (findValuePosition("sequence", position)) {
-        uint32_t sequence = 0;
-        if (position >= message.length() || message[position] < '0' || message[position] > '9') return false;
-        while (position < message.length() && message[position] >= '0' && message[position] <= '9') {
-            const uint32_t digit = static_cast<uint32_t>(message[position++] - '0');
-            if (sequence > (UINT32_MAX - digit) / 10U) return false;
-            sequence = sequence * 10U + digit;
-        }
-        state.sequence = sequence;
-    }
-    return true;
 }

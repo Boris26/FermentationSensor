@@ -35,6 +35,7 @@ PressureSensor::PressureSensor()
 
 void PressureSensor::applyConfig(const SensorConfig& config)
 {
+    _measurementValid = false;
     _config = config;
     _bubbleDetector.reconfigure({config.calibrationMs, config.minTriggerDeltaPa,
         config.noiseFactor, config.releaseFactor, config.minDurationMs,
@@ -53,6 +54,7 @@ void PressureSensor::begin()
 
     _readAttempted = false;
     _lastReadValid = false;
+    _measurementValid = false;
     _lastReadError = Lwlp5000ReadError::NOT_INITIALIZED;
 
     const bool initialized = _driver.begin();
@@ -97,6 +99,7 @@ void PressureSensor::update()
     const Lwlp5000Sample sample = _driver.read();
     _readAttempted = true;
     _lastReadValid = sample.valid;
+    _measurementValid = sample.valid;
     _lastReadError = sample.error;
 
     if (!sample.valid) {
@@ -113,6 +116,7 @@ void PressureSensor::update()
     }
 
     _pressurePa = sample.pressurePa;
+    _lastSuccessfulMeasurementMs = millis();
 
     const bool wasCalibrated =
         _bubbleDetector.isCalibrated();
@@ -191,6 +195,7 @@ void PressureSensor::update()
 
 void PressureSensor::onSessionRunning()
 {
+    _measurementValid = false;
     if (_available) {
         const unsigned long now = millis();
         _bubbleDetector.onRunning(now);
@@ -200,6 +205,7 @@ void PressureSensor::onSessionRunning()
 
 void PressureSensor::onSessionPaused()
 {
+    _measurementValid = false;
     if (_available) {
         const unsigned long now = millis();
         _bubbleDetector.onPaused(now);
@@ -209,6 +215,12 @@ void PressureSensor::onSessionPaused()
 
 void PressureSensor::onSessionStopped()
 {
+    if (_bubbleActivityAggregator.isActive() || _bubbleActivityAggregator.hasCompletedWindow()) {
+        Serial.print("BUBBLE_WINDOWS_DISCARDED warning reason=session_reset completed=");
+        Serial.print(_bubbleActivityAggregator.completedWindowCount());
+        Serial.print(" partial="); Serial.println(_bubbleActivityAggregator.isActive() ? 1 : 0);
+    }
+    _measurementValid = false;
     _bubbleDetector.resetSession();
     _bubbleActivityAggregator.reset();
     _diagnosedWindowRevision = 0;
@@ -220,6 +232,24 @@ void PressureSensor::onSessionStopped()
 bool PressureSensor::isAvailable() const
 {
     return _available;
+}
+
+bool PressureSensor::hasFreshMeasurement(unsigned long nowMs) const
+{
+    return _available && _measurementValid &&
+        nowMs - _lastSuccessfulMeasurementMs <= measurementMaxAgeMs();
+}
+
+unsigned long PressureSensor::lastSuccessfulMeasurementMs() const
+{
+    return _lastSuccessfulMeasurementMs;
+}
+
+unsigned long PressureSensor::measurementMaxAgeMs() const
+{
+    // Allow two missed sample slots and normal loop jitter, without extending
+    // the configured sampling cadence. A read error invalidates immediately.
+    return 3UL * _config.sampleIntervalMs;
 }
 
 

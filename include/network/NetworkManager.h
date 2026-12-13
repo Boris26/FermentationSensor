@@ -1,12 +1,14 @@
 #pragma once
 
 #include <Arduino.h>
+#include <atomic>
 
 #include "network/WifiCredentials.h"
 
 class NetworkManager
 {
 public:
+    ~NetworkManager();
     void begin(const WifiCredentials& credentials);
     void update();
 
@@ -18,10 +20,11 @@ private:
     void scheduleAccessPointSelection(
         unsigned long now,
         const char* reason,
-        bool disconnectCurrent
+        bool keepCurrentConnection
     );
     void updateAccessPointSelection(unsigned long now);
     void startAccessPointScan(unsigned long now);
+    void abortAccessPointScan();
     void finishAccessPointScan(int16_t networkCount, unsigned long now);
     void handleAccessPointScanFailure(
         unsigned long now,
@@ -34,6 +37,7 @@ private:
     );
     void connectAutomatically(const char* reason);
     void cancelAccessPointSelection();
+    void keepCurrentAccessPoint(unsigned long now, const char* reason);
     void logConnectionFailure(int wifiStatus, unsigned long now);
 
     WifiCredentials _credentials;
@@ -44,8 +48,20 @@ private:
     unsigned long _restartRequestedMs = 0;
     unsigned long _lastRssiLogMs = 0;
     unsigned long _lastRoamCheckMs = 0;
+    unsigned long _lastRoamAttemptMs = 0;
+    bool _roamCooldownActive = false;
+    bool _roamConnectionPending = false;
+    uint8_t _previousBssid[6] = {0};
+    int32_t _previousChannel = 0;
+    int32_t _previousRssi = 0;
 
     bool _apSelectionActive = false;
+    bool _apScanActive = false;
+    bool _apScanDiscardPending = false;
+    unsigned long _apScanStartedMs = 0;
+    // Published after the core has finished updating its scan-result storage.
+    std::atomic<int32_t> _apScanCompletion{-1};
+    size_t _apScanEventId = 0;
     bool _apScanSettlePending = false;
     unsigned long _apScanSettleStartedMs = 0;
     bool _apScanRetryPending = false;

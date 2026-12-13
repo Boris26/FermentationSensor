@@ -26,7 +26,8 @@ public:
 
     void begin();
     void applyConfig(const SensorConfig& config);
-    void setControlState(const TemperatureControlState& state);
+    void setGatewaySession(uint32_t generation, bool registered);
+    bool setControlState(const TemperatureControlState& state);
     void clearControlState();
     void setBeerTemperature(float temperatureC, bool valid, unsigned long receivedAtMs);
     void update(unsigned long nowMs, bool measurementPaused, bool gatewayConnected);
@@ -39,6 +40,11 @@ private:
     SensorConfig _config = SensorConfig::defaults();
     TemperatureControlState _controlState;
     bool _hasControlState = false;
+    uint32_t _connectionGeneration = 0;
+    bool _gatewaySessionKnown = false;
+    bool _gatewayRegistered = false;
+    uint32_t _latestControlSequence = 0;
+    bool _hasControlSequence = false;
     float _beerTemperatureC = 0.0f;
     bool _hasBeerTemperature = false;
     bool _beerTemperatureValid = false;

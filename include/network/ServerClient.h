@@ -28,6 +28,7 @@ public:
     bool isConnected() const;
 
     bool isRegistered() const;
+    uint32_t connectionGeneration() const { return _connectionGeneration; }
 
     const String& finishedBeerId() const;
 
@@ -48,7 +49,7 @@ public:
     bool takeRegistrationEstablished();
     bool takeStopMeasurementRequest();
     bool sendStopMeasurementAck();
-    bool takeMeasurementAssignment(String& beerId);
+    bool takeMeasurementAssignment(String& beerId, bool& acknowledgementRequired);
     bool assignFinishedBeerContext(const String& beerId);
     bool sendAssignMeasurementAck(const String& beerId);
     bool takeTemperatureRequest(String& requestId);
@@ -97,23 +98,7 @@ private:
         const String& message
     );
 
-    bool parseMessageType(
-        const String& message,
-        String& type
-    ) const;
-
-    bool parseMeasurementAcknowledgement(
-        const String& message,
-        uint32_t& sequence
-    ) const;
-
-    bool parseStringField(
-        const String& message,
-        const char* field,
-        String& value
-    ) const;
-
-    bool parseTemperatureControlState(const String& message, TemperatureControlState& state) const;
+    void queueMeasurementAssignment(const String& beerId, bool acknowledgementRequired);
 
 
     DeviceIdentity& _deviceIdentity;
@@ -131,6 +116,7 @@ private:
     bool _connected = false;
 
     bool _registered = false;
+    uint32_t _connectionGeneration = 0;
     bool _registrationEstablished = false;
     String _finishedBeerId;
     bool _hasMeasurementAcknowledgement = false;
@@ -138,6 +124,7 @@ private:
     uint8_t _pendingStopMeasurementRequests = 0;
     bool _hasPendingMeasurementAssignment = false;
     String _pendingMeasurementAssignment;
+    bool _assignmentAcknowledgementRequired = false;
     String _pendingTemperatureRequest;
     String _lastTemperatureRequest;
 

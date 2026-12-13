@@ -1,0 +1,29 @@
+{
+  "environment": "nanoesp32",
+  "platformio_core": "6.2.0",
+  "tested_python": "3.12.3",
+  "platform": {
+    "owner": "platformio",
+    "name": "espressif32",
+    "version": "7.1.2"
+  },
+  "platform_packages": {
+    "framework-arduinoespressif32": {"owner": "platformio", "version": "4.20017.260907+sha.dcc1105b"},
+    "toolchain-xtensa-esp32s3": {"owner": "espressif", "version": "8.4.0+2021r2-patch5"},
+    "toolchain-riscv32-esp": {"owner": "espressif", "version": "8.4.0+2021r2-patch5"},
+    "tool-esptoolpy": {"owner": "platformio", "version": "2.41100.260830"},
+    "tool-dfuutil-arduino": {"owner": "platformio", "version": "1.11.0"},
+    "tool-mkfatfs": {"owner": "platformio", "version": "2.0.1"},
+    "tool-mklittlefs": {"owner": "platformio", "version": "1.203.210628"},
+    "tool-mkspiffs": {"owner": "platformio", "version": "2.230.0"},
+    "tool-openocd-esp32": {"owner": "platformio", "version": "2.1100.20220706"}
+  },
+  "core_packages": {
+    "tool-scons": {"owner": "platformio", "version": "4.41101.0"}
+  },
+  "libraries": {
+    "DallasTemperature": {"owner": "milesburton", "version": "4.0.6"},
+    "OneWire": {"owner": "paulstoffregen", "version": "2.3.8"},
+    "ArduinoHttpClient": {"owner": "arduino-libraries", "version": "0.6.1"}
+  }
+}

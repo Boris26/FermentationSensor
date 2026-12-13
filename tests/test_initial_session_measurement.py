@@ -3,11 +3,11 @@
 from pathlib import Path
 import unittest
 
+from test_temperature_cancellation import run_cancellation_scenario
+
 
 ROOT = Path(__file__).resolve().parents[1]
 COORDINATOR = (ROOT / "src/app/SensorSessionCoordinator.cpp").read_text()
-TEMPERATURE = (ROOT / "src/sensors/TemperatureSensor.cpp").read_text()
-TEMPERATURE_HEADER = (ROOT / "include/sensors/TemperatureSensor.h").read_text()
 
 
 class InitialSessionMeasurementTests(unittest.TestCase):
@@ -19,23 +19,7 @@ class InitialSessionMeasurementTests(unittest.TestCase):
         self.assertIn("_initialMeasurementPending = true;", branch)
 
     def test_request_bypasses_interval_but_keeps_conversion_asynchronous(self):
-        self.assertIn("void requestImmediateMeasurement();", TEMPERATURE_HEADER)
-        self.assertIn(
-            "_immediateMeasurementRequested || elapsedMs >= TEMPERATURE_INTERVAL_MS",
-            TEMPERATURE,
-        )
-        request = TEMPERATURE[TEMPERATURE.index(
-            "void TemperatureSensor::requestImmediateMeasurement()"
-        ):]
-        self.assertIn("_discardConversion = _conversionInProgress;", request)
-        self.assertIn("_immediateMeasurementRequested = true;", request)
-        self.assertNotIn("delay(", request.split(
-            "void TemperatureSensor::cancelImmediateMeasurementRequest()", 1
-        )[0])
-        self.assertLess(
-            TEMPERATURE.index("_sensors.requestTemperatures();"),
-            TEMPERATURE.index("_sensors.getTempC(address);")
-        )
+        run_cancellation_scenario("simultaneous")
 
     def test_initial_value_uses_transport_once_and_bypasses_policy_once(self):
         queue = COORDINATOR[COORDINATOR.index(
@@ -48,7 +32,8 @@ class InitialSessionMeasurementTests(unittest.TestCase):
             queue,
         )
         self.assertIn("_transport.bufferTemperature(", queue)
-        self.assertIn("_pressureSensor.isAvailable()", queue)
+        self.assertNotIn("_pressureSensor.isAvailable()", queue)
+        self.assertIn("static_cast<uint32_t>(millis())", queue)
         self.assertIn("_temperaturePolicy.recordQueuedMeasurement", queue)
         self.assertIn("_initialMeasurementPending = false;", queue)
         self.assertLess(
@@ -57,11 +42,7 @@ class InitialSessionMeasurementTests(unittest.TestCase):
         )
 
     def test_stop_cancels_unconsumed_request(self):
-        reset = COORDINATOR[COORDINATOR.index(
-            "void SensorSessionCoordinator::resetSessionRuntime"
-        ):]
-        self.assertIn("_temperatureSensor.cancelImmediateMeasurementRequest();", reset)
-        self.assertIn("_initialMeasurementPending = false;", reset)
+        run_cancellation_scenario("stop-before-start")
 
 
 if __name__ == "__main__":

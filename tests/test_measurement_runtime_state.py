@@ -83,9 +83,9 @@ class MeasurementRuntimeStateTests(unittest.TestCase):
 
     def test_each_new_registration_is_a_one_shot_forced_resynchronization(self):
         registration = CLIENT[CLIENT.index(
-            'if (type == "REGISTER_SENSOR_ACK")'
+            'if (type.stringEquals("REGISTER_SENSOR_ACK"))'
         ):CLIENT.index(
-            'if (type == "STOP_MEASUREMENT")'
+            'if (type.stringEquals("STOP_MEASUREMENT"))'
         )]
         self.assertIn("_registrationEstablished = true;", registration)
         self.assertIn("bool takeRegistrationEstablished();", CLIENT_HEADER)
@@ -103,7 +103,7 @@ class MeasurementRuntimeStateTests(unittest.TestCase):
 
     def test_reconnect_transport_does_not_mutate_measurement_session(self):
         reconnect = CLIENT[CLIENT.index(
-            "void ServerClient::disconnect()"
+            "void ServerClient::disconnect(const char* reason)"
         ):CLIENT.index(
             "void ServerClient::sendRegistration()"
         )]
