@@ -15,20 +15,6 @@
 namespace
 {
 constexpr unsigned long TEMPERATURE_REQUEST_LIFETIME_MS = 5000;
-
-String temperatureSensorIdString(const TemperatureSensorId& id)
-{
-    if (!id.isValid()) return "";
-    static constexpr char HEX_DIGITS[] = "0123456789ABCDEF";
-    String value;
-    value.reserve(23);
-    for (size_t i = 0; i < TemperatureSensorId::SIZE; ++i) {
-        if (i > 0) value += ':';
-        value += HEX_DIGITS[(id.bytes[i] >> 4) & 0x0F];
-        value += HEX_DIGITS[id.bytes[i] & 0x0F];
-    }
-    return value;
-}
 }
 
 SensorSessionCoordinator::SensorSessionCoordinator(
@@ -54,14 +40,9 @@ void SensorSessionCoordinator::begin()
 
 void SensorSessionCoordinator::initializeSessionIfSensorsReady()
 {
-    const bool ready = _temperatureSensor.areAllSensorsConnected();
-    if (!_sensorReadinessInitialized || ready != _sensorsReady) {
-        if (ready) LOG(INFO, "TemperatureSensor", "Temperature sensors ready.");
-        else LOG(WARN, "TemperatureSensor", "Temperature sensors not ready.");
-        _sensorReadinessInitialized = true;
-    }
-    _sensorsReady = ready;
-    if (!ready) return;
+    _sensorsReady = _temperatureSensor.isAmbientLastMeasurementValid() &&
+        _temperatureSensor.isBeerLastMeasurementValid();
+    if (!_sensorsReady) return;
     if (!_sessionInitialized) {
         _session.begin();
         _sessionInitialized = true;
@@ -147,7 +128,6 @@ void SensorSessionCoordinator::updateMeasurements(bool sequenceReady)
     if (!wasConverting && converting && _temperatureSensor.isOnDemandConversion()) {
         _requestConversionStarted = true;
     }
-    publishTemperatureDiagnostics();
     if (newResult) initializeSessionIfSensorsReady();
     if (newResult && !completed.onDemand) {
         queueTemperatureIfEligible(sequenceReady, newMeasurement, completed);
@@ -299,32 +279,5 @@ void SensorSessionCoordinator::resetSessionRuntime(bool clearAssignment)
     _status.showMeasurementState(MeasurementState::IDLE);
     if (previousState != MeasurementState::IDLE) {
         publishMeasurementState(MeasurementState::IDLE);
-    }
-}
-
-void SensorSessionCoordinator::publishTemperatureDiagnostics()
-{
-    if (_temperatureSensor.hasAmbientDiagnosticUpdate()) {
-        if (_temperatureSensor.isAmbientDiagnosticFailed()) {
-            const char* error = _temperatureSensor.getAmbientDiagnosticError();
-            LOG(ERROR, "TemperatureSensor", "TEMPERATURE_SENSOR_FAILED role=AMBIENT sensorId=%s error=%s",
-                temperatureSensorIdString(_temperatureSensor.getAmbientSensorId()).c_str(), error ? error : "unknown");
-        } else {
-            LOG(INFO, "TemperatureSensor", "TEMPERATURE_SENSOR_RECOVERED role=AMBIENT sensorId=%s",
-                temperatureSensorIdString(_temperatureSensor.getAmbientSensorId()).c_str());
-        }
-        _temperatureSensor.acknowledgeAmbientDiagnosticUpdate();
-    }
-
-    if (_temperatureSensor.hasBeerDiagnosticUpdate()) {
-        if (_temperatureSensor.isBeerDiagnosticFailed()) {
-            const char* error = _temperatureSensor.getBeerDiagnosticError();
-            LOG(ERROR, "TemperatureSensor", "TEMPERATURE_SENSOR_FAILED role=BEER sensorId=%s error=%s",
-                temperatureSensorIdString(_temperatureSensor.getBeerSensorId()).c_str(), error ? error : "unknown");
-        } else {
-            LOG(INFO, "TemperatureSensor", "TEMPERATURE_SENSOR_RECOVERED role=BEER sensorId=%s",
-                temperatureSensorIdString(_temperatureSensor.getBeerSensorId()).c_str());
-        }
-        _temperatureSensor.acknowledgeBeerDiagnosticUpdate();
     }
 }

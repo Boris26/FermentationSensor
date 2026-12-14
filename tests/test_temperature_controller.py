@@ -74,6 +74,7 @@ int main() {
     assert(controllerEvents(LogLevel::INFO, "heating_requested=OFF, control_enabled=true, sequence=10, reason=MEASUREMENT_INACTIVE") == 1);
     controller.update(1, false, true);
     assert(controllerEvents(LogLevel::WARN, "reason=NO_TEMPERATURE") == 1);
+    clockMs = 2;
     controller.setBeerTemperature(21.5, true, 2);
     controller.update(2, false, true);
     assert(controller.isHeatingRequested());
@@ -84,6 +85,7 @@ int main() {
     state.sequence++;
     state.receivedAtMs = 3;
     assert(controller.setControlState(state));
+    clockMs = 3;
     controller.setBeerTemperature(21.6, true, 3);
     controller.update(3, false, true);
     assert(log.size() == before);
@@ -120,11 +122,12 @@ int main() {
     state.receivedAtMs = 180004;
     assert(controller.setControlState(state));
     controller.update(180004, false, true);
-    assert(controllerEvents(LogLevel::WARN, "reason=TEMPERATURE_STALE") == 1);
+    assert(controllerEvents(LogLevel::WARN, "reason=BEER_MEASUREMENT_STALE") == 1);
 
     controller.setBeerTemperature(0, false, 180005);
     controller.update(180005, false, true);
-    assert(controllerEvents(LogLevel::WARN, "reason=NO_VALID_TEMPERATURE") == 1);
+    assert(controllerEvents(LogLevel::WARN, "reason=BEER_MEASUREMENT_INVALID") == 1);
+    clockMs = 180006;
     controller.setBeerTemperature(40, true, 180006);
     controller.update(180006, false, true);
     assert(controllerEvents(LogLevel::INFO, "reason=TARGET_REACHED") == 1);

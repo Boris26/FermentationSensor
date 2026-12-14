@@ -3,11 +3,9 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).parents[1]
-TEMP_H = (ROOT / "include/sensors/TemperatureSensor.h").read_text()
 TEMP = (ROOT / "src/sensors/TemperatureSensor.cpp").read_text()
 CLIENT_H = (ROOT / "include/network/ServerClient.h").read_text()
 CLIENT = (ROOT / "src/network/ServerClient.cpp").read_text()
-COORDINATOR = (ROOT / "src/app/SensorSessionCoordinator.cpp").read_text()
 LOGGER_H = (ROOT / "include/network/RemoteLogger.h").read_text()
 LOGGER = (ROOT / "src/network/RemoteLogger.cpp").read_text()
 
@@ -18,8 +16,8 @@ class TemperatureWebSocketDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("SENSOR_DIAGNOSTIC_EVENT", CLIENT)
 
     def test_temperature_failures_are_sent_to_central_logger(self):
-        self.assertIn('LOG(ERROR, "TemperatureSensor"', COORDINATOR)
-        self.assertIn("TEMPERATURE_SENSOR_FAILED", COORDINATOR)
+        self.assertIn('LOG(WARN, "TemperatureSensor"', TEMP)
+        self.assertIn("TEMPERATURE_MEASUREMENT_FAILED", TEMP)
         self.assertIn("RemoteLogger", LOGGER_H)
 
     def test_victoria_contract(self):
@@ -30,10 +28,8 @@ class TemperatureWebSocketDiagnosticsTests(unittest.TestCase):
         self.assertIn("ESP.getFreeHeap", LOGGER)
 
     def test_separate_roles_and_first_attempt_state_change(self):
-        self.assertIn("AMBIENT", COORDINATOR)
-        self.assertIn("BEER", COORDINATOR)
-        self.assertIn("_ambientDiagnosticUpdatePending", TEMP_H)
-        self.assertIn("_beerDiagnosticUpdatePending", TEMP_H)
+        self.assertIn('role == 0 ? "AMBIENT" : "BEER"', TEMP)
+        self.assertIn("if (errorChanged)", TEMP)
 
     def test_websocket_payloads_are_debug_only(self):
         for line in CLIENT.splitlines():

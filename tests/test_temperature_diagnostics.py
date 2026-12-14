@@ -36,7 +36,7 @@ class TemperatureDiagnosticsTests(unittest.TestCase):
         self.assertIn("clearAmbientSensor", TEMP)
         self.assertIn("clearBeerSensor", TEMP)
         self.assertIn("loadAssignments();", TEMP)
-        self.assertIn("_ambientMeasurementValid = _beerMeasurementValid = _lastMeasurementValid = false", TEMP)
+        self.assertIn("_measurementAttempted = false", TEMP)
         self.assertIn("clearAmbientSensor", STORE)
         self.assertIn("clearBeerSensor", STORE)
 
@@ -49,8 +49,9 @@ class TemperatureDiagnosticsTests(unittest.TestCase):
 
     def test_ui_has_scan_reset_and_detailed_status_fields(self):
         for expected in (
-            "temperatureScan", "temperatureReset", "ambientConnected", "beerConnected",
-            "ambientLast", "beerLast", "detectedDeviceCount", "detectedDevices",
+            "temperatureScan", "temperatureReset", "ambientHealth", "beerHealth",
+            "currentC", "lastValidC", "measurementAgeMs", "lastConfirmedReachabilityMs",
+            "consecutiveReachabilityFailures", "detectedDevices",
             "/api/temperature/scan", "/api/temperature/reset",
         ):
             self.assertIn(expected, PAGE)

@@ -4,6 +4,7 @@
 #include <DallasTemperature.h>
 #include <OneWire.h>
 
+#include "config/SensorConfig.h"
 #include "sensors/TemperatureSensorId.h"
 #include "sensors/TemperatureSnapshot.h"
 #include "storage/TemperatureSensorStore.h"
@@ -30,7 +31,8 @@ public:
     bool requestDiscovery();
     bool resetSensorAssignments();
     bool isConversionInProgress() const;
-    bool areAllSensorsConnected();
+    bool areAllSensorsConnected() const;
+    void setMeasurementMaxAgeMs(uint32_t maxAgeMs) { _measurementMaxAgeMs = maxAgeMs; }
 
     float getBeerTemperature() const;
     float getAmbientTemperature() const;
@@ -40,30 +42,23 @@ public:
     bool hasMeasurementAttempted() const { return _measurementAttempted; }
     bool isLastMeasurementValid() const
     {
-        return _measurementAttempted && _lastMeasurementValid;
+        return _measurementAttempted && isAmbientLastMeasurementValid() && isBeerLastMeasurementValid();
     }
-    bool isAmbientLastMeasurementValid() const { return _ambientMeasurementValid; }
-    bool isBeerLastMeasurementValid() const { return _beerMeasurementValid; }
-    unsigned long getBeerMeasurementMs() const { return _beerMeasurementMs; }
+    bool isAmbientLastMeasurementValid() const { return getAmbientSnapshot().hasCurrentMeasurement(); }
+    bool isBeerLastMeasurementValid() const { return getBeerSnapshot().hasCurrentMeasurement(); }
+    unsigned long getBeerMeasurementMs() const { return _health[1].lastValid.atMs; }
 
     int getDetectedDeviceCount() const;
     bool getDetectedAddress(int index, DeviceAddress& address) const;
     bool isAmbientSensorConnected() const;
     bool isBeerSensorConnected() const;
     unsigned long getLastBusScanMs() const { return _lastBusScanMs; }
-
-    bool hasAmbientDiagnosticUpdate() const { return _ambientDiagnosticUpdatePending; }
-    bool hasBeerDiagnosticUpdate() const { return _beerDiagnosticUpdatePending; }
-    bool isAmbientDiagnosticFailed() const { return _ambientDiagnosticFailed; }
-    bool isBeerDiagnosticFailed() const { return _beerDiagnosticFailed; }
-    const char* getAmbientDiagnosticError() const { return _ambientDiagnosticError; }
-    const char* getBeerDiagnosticError() const { return _beerDiagnosticError; }
-    void acknowledgeAmbientDiagnosticUpdate() { _ambientDiagnosticUpdatePending = false; }
-    void acknowledgeBeerDiagnosticUpdate() { _beerDiagnosticUpdatePending = false; }
+    bool hasBusScan() const { return _hasBusScan; }
+    bool isBusScanFresh() const;
 
     const TemperatureMeasurement& completedMeasurement() const { return _completed; }
-    const TemperatureSensorSnapshot& getAmbientSnapshot() const { return _health[0]; }
-    const TemperatureSensorSnapshot& getBeerSnapshot() const { return _health[1]; }
+    TemperatureSensorSnapshot getAmbientSnapshot() const { return snapshot(0); }
+    TemperatureSensorSnapshot getBeerSnapshot() const { return snapshot(1); }
     bool isDiscoveryInProgress() const { return _discovering; }
     const char* getDiscoveryError() const { return _discoveryError; }
 
@@ -75,9 +70,14 @@ private:
     void startRole();
     void checkRoleBusy(uint32_t now);
     void finishRole();
-    void recordRole(const char* error, float value = DEVICE_DISCONNECTED_C);
+    void recordRole(TemperatureMeasurementState state, const char* error, float value = DEVICE_DISCONNECTED_C);
     bool finishCycle();
-    void updateDiagnostic(uint8_t role, const char* error);
+    bool probeReachability(uint32_t now);
+    bool findAssignedRom(const TemperatureSensorId& id);
+    void confirmReachability(uint8_t role, uint32_t now);
+    void expireHealth(uint32_t now);
+    TemperatureSensorSnapshot snapshot(uint8_t role) const;
+    bool measurementExpired(const TemperatureSensorSnapshot& health, uint32_t now) const;
 
     OneWire _oneWire;
     static constexpr uint8_t MAX_DISCOVERED = 8;
@@ -90,7 +90,6 @@ private:
     const char* _discoveryError = nullptr;
     bool _assignmentsReadable = false;
     TemperatureSensorSnapshot _health[2];
-    TemperatureReading _readings[2];
     TemperatureReading _cycleReadings[2];
     TemperatureMeasurement _completed;
     uint8_t _role = 0;
@@ -104,15 +103,7 @@ private:
     TemperatureSensorId _ambientSensorId;
     TemperatureSensorId _beerSensorId;
 
-    float _ambientTemperature =
-        DEVICE_DISCONNECTED_C;
-
-    float _beerTemperature =
-        DEVICE_DISCONNECTED_C;
-    unsigned long _beerMeasurementMs = 0;
-
     bool _measurementAttempted = false;
-    bool _lastMeasurementValid = false;
     bool _conversionInProgress = false;
     bool _conversionOnDemand = false;
     bool _discardConversion = false;
@@ -126,17 +117,8 @@ private:
 
     uint32_t _lastMeasurementMs = 0;
     uint32_t _conversionStartedMs = 0;
-    unsigned long _lastBusScanMs = 0;
-
-    bool _ambientMeasurementValid = false;
-    bool _beerMeasurementValid = false;
-
-    bool _ambientDiagnosticUpdatePending = false;
-    bool _beerDiagnosticUpdatePending = false;
-    bool _ambientDiagnosticInitialized = false;
-    bool _beerDiagnosticInitialized = false;
-    bool _ambientDiagnosticFailed = false;
-    bool _beerDiagnosticFailed = false;
-    const char* _ambientDiagnosticError = nullptr;
-    const char* _beerDiagnosticError = nullptr;
+    uint32_t _lastBusScanMs = 0;
+    bool _hasBusScan = false;
+    bool _busScanExpired = false;
+    uint32_t _measurementMaxAgeMs = SensorConfig::DEFAULT_TEMPERATURE_MEASUREMENT_MAX_AGE_MS;
 };

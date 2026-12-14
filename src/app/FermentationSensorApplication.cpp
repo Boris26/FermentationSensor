@@ -23,11 +23,11 @@ FermentationSensorApplication::FermentationSensorApplication() :
     _measurementOutbox(MEASUREMENT_ACK_TIMEOUT_MS, _measurementSequenceAllocator),
     _serialHeatingActuator(),
     _temperatureController(_serialHeatingActuator),
-    _runtimeConfigTarget(_pressureSensor, _temperaturePolicy, _temperatureController),
-    _sensorConfigStore(_flashStorage),
-    _sensorConfigService(_sensorConfigStore, _runtimeConfigTarget),
     _temperatureSensorStore(_flashStorage),
     _temperatureSensor(ONE_WIRE_PIN, _temperatureSensorStore),
+    _runtimeConfigTarget(_pressureSensor, _temperaturePolicy, _temperatureController, _temperatureSensor),
+    _sensorConfigStore(_flashStorage),
+    _sensorConfigService(_sensorConfigStore, _runtimeConfigTarget),
     _measurementButton(MEASUREMENT_BUTTON_PIN),
     _configHttpServer(
         _sensorConfigService, _deviceIdentity, _measurementSession, _serverClient,
@@ -150,11 +150,7 @@ void FermentationSensorApplication::update()
     _sensorSession.updateMeasurements(_measurementSequenceReady);
     const unsigned long temperatureMs = millis() - partStart;
     partStart = millis();
-    _temperatureController.setBeerTemperature(
-        _temperatureSensor.getBeerTemperature(),
-        _temperatureSensor.isBeerLastMeasurementValid(),
-        _temperatureSensor.getBeerMeasurementMs()
-    );
+    _temperatureController.setBeerTemperature(_temperatureSensor.getBeerSnapshot());
     const bool paused = !_measurementSession.isRunning();
     _temperatureController.update(
         millis(), paused,

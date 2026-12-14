@@ -25,6 +25,8 @@ inline void rom(uint8_t* p,int i){memset(p,0,8);p[0]=0x28;p[1]=i+1;p[7]=crc(p,7)
 }
 class OneWire {
  int selected=-1, searchIndex=0, command=0, byteIndex=0;
+ unsigned romBit=0, coupled=0;
+ bool complementSlot=false;
  uint32_t started=0; uint8_t scratch[9]={};
  void assertBusAvailable() const {
   assert(command!=0x44 || uint32_t(millis()-started)>=750);
@@ -35,6 +37,10 @@ public:
  uint8_t reset(){assertBusAvailable();++wire::operations;selected=-1;command=0;return wire::devices[0].present||wire::devices[1].present;}
  void select(const uint8_t* p){assertBusAvailable();++wire::operations;selected=-1;for(int i=0;i<2;i++){uint8_t id[8];wire::rom(id,i);if(!memcmp(id,p,8))selected=i;}}
  void write(uint8_t c,uint8_t=0){assertBusAvailable();++wire::operations;command=c;
+  if(c==0xf0){
+   ++wire::searches;romBit=0;coupled=0;complementSlot=false;
+   for(int i=0;i<2;++i)if(wire::devices[i].present&&!wire::failSearch)coupled|=1u<<i;
+  }
   if(c==0x44){++wire::conversions;started=millis();if(selected>=0)wire::devices[selected].convertReadSlots=0;}
   if(c==0xBE){++wire::reads;byteIndex=0;memset(scratch,0xff,9);
    if(selected>=0 && wire::devices[selected].present){auto& d=wire::devices[selected];int16_t raw=int16_t(d.value*16);scratch[0]=raw;scratch[1]=raw>>8;scratch[2]=75;scratch[3]=70;scratch[4]=0x7f;scratch[5]=0xff;scratch[6]=0;scratch[7]=0x10;scratch[8]=wire::crc(scratch,8);if(d.corrupt)scratch[8]^=1;}
@@ -42,6 +48,15 @@ public:
  }
  uint8_t read_bit(){
   ++wire::operations;
+  if(command==0xf0){
+   assert(romBit<64);uint8_t result=1;
+   for(int i=0;i<2;++i)if(coupled&(1u<<i)){
+    uint8_t id[8];wire::rom(id,i);
+    result &= ((id[romBit/8]>>(romBit%8))&1)^complementSlot;
+   }
+   complementSlot=!complementSlot;
+   return result;
+  }
   if(selected<0)return 1;
   auto& d=wire::devices[selected];
   if(command==0x44){
@@ -50,6 +65,14 @@ public:
    return !d.stuck && uint32_t(millis()-started)>=750;
   }
   return command!=0xb4 || !d.present || !d.parasite;
+ }
+ void write_bit(uint8_t selectedBit){
+  assertBusAvailable();assert(command==0xf0&&romBit<64&&!complementSlot);++wire::operations;
+  for(int i=0;i<2;++i){
+   uint8_t id[8];wire::rom(id,i);
+   if(((id[romBit/8]>>(romBit%8))&1)!=selectedBit)coupled&=~(1u<<i);
+  }
+  ++romBit;
  }
  uint8_t read(){++wire::operations;assert(command==0xbe && byteIndex<9);return scratch[byteIndex++];}
  void reset_search(){assertBusAvailable();++wire::operations;searchIndex=0;}

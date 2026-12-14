@@ -2,6 +2,7 @@
 #include <cstring>
 #include <limits.h>
 #include "config/Config.h"
+#include "network/Log.h"
 
 namespace {
 constexpr uint32_t CONVERSION_MS = 750;
@@ -9,6 +10,24 @@ constexpr uint32_t BUSY_CHECK_INTERVAL_MS = 2;
 constexpr uint32_t BUSY_CHECK_WINDOW_MS = 100;
 constexpr uint8_t MAX_BUSY_CHECKS = 4;
 constexpr uint32_t CONVERSION_GUARD_MS = 2 * CONVERSION_MS + 100;
+constexpr uint32_t REACHABILITY_CHECK_INTERVAL_MS = 5000;
+constexpr uint32_t REACHABILITY_MAX_AGE_MS = 2 * TEMPERATURE_INTERVAL_MS + REACHABILITY_CHECK_INTERVAL_MS;
+constexpr uint8_t FAILURES_BEFORE_PROBE = 2;
+constexpr uint8_t PROBE_FAILURES_BEFORE_DISCONNECT = 2;
+constexpr const char* STALE_ERROR = "TEMPERATURE_MEASUREMENT_STALE";
+
+const char* roleName(uint8_t role) { return role == 0 ? "AMBIENT" : "BEER"; }
+
+bool connectionExpired(const TemperatureSensorSnapshot& health, uint32_t now)
+{
+    return health.connection == SensorConnectionState::CONNECTED &&
+        now - health.lastConfirmedReachabilityMs > REACHABILITY_MAX_AGE_MS;
+}
+
+void incrementFailure(uint32_t& counter)
+{
+    if (counter != UINT32_MAX) ++counter;
+}
 }
 
 TemperatureSensor::TemperatureSensor(uint8_t pin, TemperatureSensorStore& store)
@@ -16,17 +35,22 @@ TemperatureSensor::TemperatureSensor(uint8_t pin, TemperatureSensorStore& store)
 
 void TemperatureSensor::loadAssignments()
 {
-    bool ambient = false, beer = false;
-    _assignmentsReadable = _sensorStore.readAssignments(_ambientSensorId, ambient, _beerSensorId, beer);
-    _health[0].configured = ambient;
-    _health[1].configured = beer;
+    TemperatureSensorId ids[2];
+    bool configured[2] = {};
+    _assignmentsReadable = _sensorStore.readAssignments(ids[0], configured[0], ids[1], configured[1]);
+    const bool duplicate = configured[0] && configured[1] && ids[0].equals(ids[1]);
     for (uint8_t role = 0; role < 2; ++role) {
-        const auto& id = role == 0 ? _ambientSensorId : _beerSensorId;
-        _health[role].assignmentError = !_assignmentsReadable ? "ASSIGNMENT_STORAGE_ERROR" :
-            (_health[role].configured && !id.isValid() ? "INVALID_ROM_ASSIGNMENT" : nullptr);
-    }
-    if (ambient && beer && _ambientSensorId.equals(_beerSensorId)) {
-        _health[0].assignmentError = _health[1].assignmentError = "DUPLICATE_ROM_ASSIGNMENT";
+        auto& health = _health[role];
+        auto& id = role == 0 ? _ambientSensorId : _beerSensorId;
+        const char* error = !_assignmentsReadable ? "ASSIGNMENT_STORAGE_ERROR" :
+            (duplicate ? "DUPLICATE_ROM_ASSIGNMENT" :
+             (configured[role] && !ids[role].isValid() ? "INVALID_ROM_ASSIGNMENT" : nullptr));
+        if (configured[role] != health.configured || !id.equals(ids[role]) || error != health.assignmentError)
+            health = TemperatureSensorSnapshot{};
+        id = ids[role];
+        health.configured = configured[role];
+        health.assignmentError = error;
+        if (!health.configured && !error) health.connection = SensorConnectionState::NOT_CONFIGURED;
     }
 }
 
@@ -45,6 +69,7 @@ void TemperatureSensor::startDiscovery()
     _searchAttempts = 0;
     _discoveryError = nullptr;
     _discovering = true;
+    LOG(DEBUG, "TemperatureSensor", "BUS_SCAN_STARTED");
 }
 
 void TemperatureSensor::discoveryStep()
@@ -76,6 +101,8 @@ void TemperatureSensor::finishDiscovery()
 {
     _discovering = false;
     _lastBusScanMs = millis();
+    _hasBusScan = true;
+    _busScanExpired = false;
     _discoveredCount = _discoveryCount;
     for (uint8_t i = 0; i < _discoveredCount; ++i) _discovered[i] = _discoveryWork[i];
     // Existing assignments (including malformed ones) never become learning candidates.
@@ -99,22 +126,92 @@ void TemperatureSensor::finishDiscovery()
     for (uint8_t role = 0; role < 2; ++role) {
         auto& health = _health[role];
         const auto& id = role == 0 ? _ambientSensorId : _beerSensorId;
-        health.present = false;
         if (!health.configured || health.assignmentError) continue;
         for (uint8_t i = 0; i < _discoveredCount; ++i) {
             if (_discovered[i].equals(id)) {
-                health.present = true;
+                health.hasReachabilityCheck = true;
+                health.lastReachabilityCheckMs = _lastBusScanMs;
+                confirmReachability(role, _lastBusScanMs);
                 break;
             }
         }
     }
+    LOG(DEBUG, "TemperatureSensor", "BUS_SCAN_FINISHED devices=%u error=%s",
+        unsigned(_discoveredCount), _discoveryError ? _discoveryError : "none");
+}
+
+bool TemperatureSensor::findAssignedRom(const TemperatureSensorId& id)
+{
+    if (!_oneWire.reset()) return false;
+    _oneWire.write(0xF0); // Search ROM, following only the configured address.
+    for (uint8_t bit = 0; bit < TemperatureSensorId::SIZE * 8; ++bit) {
+        const bool expected = (id.bytes[bit / 8] >> (bit % 8)) & 1;
+        const bool actual = _oneWire.read_bit();
+        const bool complement = _oneWire.read_bit();
+        if (expected ? complement : actual) return false;
+        _oneWire.write_bit(expected);
+    }
+    return _oneWire.reset() != 0;
+}
+
+void TemperatureSensor::confirmReachability(uint8_t role, uint32_t now)
+{
+    auto& health = _health[role];
+    const bool reconnected = health.connection == SensorConnectionState::DISCONNECTED;
+    if (reconnected) {
+        LOG(INFO, "TemperatureSensor", "SENSOR_RECONNECTED role=%s", roleName(role));
+        if (!_conversionInProgress) _immediateMeasurementRequested = true;
+    } else if (!health.hasConfirmedReachability) {
+        LOG(INFO, "TemperatureSensor", "SENSOR_DETECTED role=%s", roleName(role));
+    }
+    health.connection = SensorConnectionState::CONNECTED;
+    health.hasConfirmedReachability = true;
+    health.reachabilityConfirmed = true;
+    health.lastConfirmedReachabilityMs = now;
+    health.consecutiveReachabilityFailures = 0;
+}
+
+bool TemperatureSensor::probeReachability(uint32_t now)
+{
+    for (uint8_t role = 0; role < 2; ++role) {
+        auto& health = _health[role];
+        if (!health.configured || health.assignmentError) continue;
+        const bool needsProbe = health.consecutiveFailures >= FAILURES_BEFORE_PROBE ||
+            health.connection == SensorConnectionState::DISCONNECTED;
+        if (!needsProbe || (health.hasReachabilityCheck &&
+            now - health.lastReachabilityCheckMs < REACHABILITY_CHECK_INTERVAL_MS)) continue;
+
+        const auto& id = role == 0 ? _ambientSensorId : _beerSensorId;
+        const bool found = findAssignedRom(id);
+        const uint32_t checkedAt = millis();
+        health.hasReachabilityCheck = true;
+        health.lastReachabilityCheckMs = checkedAt;
+        LOG(DEBUG, "TemperatureSensor", "ROM_PROBE role=%s found=%u", roleName(role), unsigned(found));
+        if (found) {
+            confirmReachability(role, checkedAt);
+        } else {
+            health.reachabilityConfirmed = false;
+            incrementFailure(health.consecutiveReachabilityFailures);
+            incrementFailure(health.totalReachabilityFailures);
+            if (health.consecutiveReachabilityFailures >= PROBE_FAILURES_BEFORE_DISCONNECT &&
+                health.connection != SensorConnectionState::DISCONNECTED) {
+                health.connection = SensorConnectionState::DISCONNECTED;
+                LOG(WARN, "TemperatureSensor", "SENSOR_UNREACHABLE role=%s misses=%lu", roleName(role),
+                    static_cast<unsigned long>(health.consecutiveReachabilityFailures));
+            }
+        }
+        return true;
+    }
+    return false;
 }
 
 bool TemperatureSensor::update(bool onDemandRequested)
 {
     const uint32_t now = millis();
+    expireHealth(now);
     if (_discovering) { discoveryStep(); return false; }
     if (!_conversionInProgress) {
+        if (probeReachability(now)) return false;
         const uint32_t elapsed = now - _lastMeasurementMs;
         const bool automatic = _sessionMeasurementState == SessionMeasurementState::START_PENDING ||
             _immediateMeasurementRequested || elapsed >= TEMPERATURE_INTERVAL_MS;
@@ -144,22 +241,25 @@ bool TemperatureSensor::update(bool onDemandRequested)
 
 void TemperatureSensor::startRole()
 {
+    using State = TemperatureMeasurementState;
     auto& health = _health[_role];
+    health.hasAttempted = true;
     health.lastAttemptMs = millis();
     const auto& id = _role == 0 ? _ambientSensorId : _beerSensorId;
-    if (health.assignmentError) { recordRole(health.assignmentError); return; }
-    if (!health.configured) { recordRole("SENSOR_NOT_CONFIGURED"); return; }
-    if (!_oneWire.reset()) { recordRole("SENSOR_NOT_FOUND"); return; }
+    if (health.assignmentError) { recordRole(State::UNKNOWN, health.assignmentError); return; }
+    if (!health.configured) { recordRole(State::UNKNOWN, "SENSOR_NOT_CONFIGURED"); return; }
+    if (!_oneWire.reset()) { recordRole(State::CONVERSION_ERROR, "SENSOR_NOT_FOUND"); return; }
     _oneWire.select(id.bytes);
     _oneWire.write(0xB4); // Requires separate power; low can also indicate a bus fault.
-    if (!_oneWire.read_bit()) { recordRole("PARASITE_POWER_OR_BUS_LOW"); return; }
-    if (!_oneWire.reset()) { recordRole("CONVERSION_RESET_FAILED"); return; }
+    if (!_oneWire.read_bit()) { recordRole(State::CONVERSION_ERROR, "PARASITE_POWER_OR_BUS_LOW"); return; }
+    if (!_oneWire.reset()) { recordRole(State::CONVERSION_ERROR, "CONVERSION_RESET_FAILED"); return; }
     _oneWire.select(id.bytes);
     _oneWire.write(0x44);
     _conversionStartedMs = millis();
     _busyChecks = 0;
     _rolePhase = RolePhase::WaitingForBusy;
     checkRoleBusy(_conversionStartedMs);
+    LOG(DEBUG, "TemperatureSensor", "CONVERSION_STARTED role=%s", roleName(_role));
 }
 
 void TemperatureSensor::checkRoleBusy(uint32_t now)
@@ -175,7 +275,9 @@ void TemperatureSensor::checkRoleBusy(uint32_t now)
         if (++_busyChecks < MAX_BUSY_CHECKS) return;
     }
 
-    recordRole("CONVERSION_BUSY_NOT_OBSERVED");
+    LOG(DEBUG, "TemperatureSensor", "CONVERSION_BUSY_CHECK role=%s high_slots=%u elapsed_ms=%lu",
+        roleName(_role), unsigned(_busyChecks), static_cast<unsigned long>(now - _conversionStartedMs));
+    recordRole(TemperatureMeasurementState::CONVERSION_ERROR, "CONVERSION_BUSY_NOT_OBSERVED");
     // The sensor could still be converting even though no busy bit was seen.
     // Fail the reading now, but keep the bus reserved for the full dwell time.
     _rolePhase = RolePhase::HoldingBus;
@@ -183,64 +285,79 @@ void TemperatureSensor::checkRoleBusy(uint32_t now)
 
 void TemperatureSensor::finishRole()
 {
-    if (!_oneWire.read_bit()) { recordRole("CONVERSION_TIMEOUT"); return; }
-    if (!_oneWire.reset()) { recordRole("SENSOR_LOST_DURING_CONVERSION"); return; }
+    using State = TemperatureMeasurementState;
+    if (!_oneWire.read_bit()) { recordRole(State::CONVERSION_ERROR, "CONVERSION_TIMEOUT"); return; }
+    if (!_oneWire.reset()) { recordRole(State::CONVERSION_ERROR, "SENSOR_LOST_DURING_CONVERSION"); return; }
     const auto& id = _role == 0 ? _ambientSensorId : _beerSensorId;
     _oneWire.select(id.bytes);
     _oneWire.write(0xBE);
     uint8_t scratch[9];
     uint8_t any = 0;
-    for (uint8_t i = 0; i < 9; ++i) { scratch[i] = _oneWire.read(); any |= scratch[i]; }
+    uint8_t all = 0xFF;
+    for (auto& byte : scratch) {
+        byte = _oneWire.read();
+        any |= byte;
+        all &= byte;
+    }
     const bool presence = _oneWire.reset() != 0;
-    if (!presence) { recordRole("SENSOR_LOST_DURING_READ"); return; }
-    if (!any || OneWire::crc8(scratch, 8) != scratch[8]) { recordRole("SCRATCHPAD_CRC_ERROR"); return; }
-    _health[_role].present = true;
+    if (!presence) { recordRole(State::READ_ERROR, "SENSOR_LOST_DURING_READ"); return; }
+    if (all == 0xFF) { recordRole(State::READ_ERROR, "SCRATCHPAD_NO_RESPONSE"); return; }
+    if (!any || OneWire::crc8(scratch, 8) != scratch[8]) { recordRole(State::CRC_ERROR, "SCRATCHPAD_CRC_ERROR"); return; }
+    confirmReachability(_role, millis());
     // Match the installed DallasTemperature reset/underpower sentinels. An
     // ordinary 85 C result without the POR marker remains a legitimate value.
     if (scratch[0] == 0x50 && scratch[1] == 0x05 && scratch[6] == 0x0C) {
-        recordRole("POWER_ON_RESET"); return;
+        recordRole(State::INVALID_VALUE, "POWER_ON_RESET"); return;
     }
-    if (scratch[0] == 0xFF && scratch[1] == 0x07) { recordRole("INSUFFICIENT_POWER"); return; }
+    if (scratch[0] == 0xFF && scratch[1] == 0x07) { recordRole(State::INVALID_VALUE, "INSUFFICIENT_POWER"); return; }
     int16_t raw = int16_t((uint16_t(scratch[1]) << 8) | scratch[0]);
     const uint8_t resolution = (scratch[4] >> 5) & 3;
     raw &= int16_t(~((1 << (3 - resolution)) - 1));
     const float value = float(raw) / 16.0f;
-    if (value < -55.0f || value > 125.0f) { recordRole("TEMPERATURE_OUT_OF_RANGE"); return; }
-    recordRole(nullptr, value);
+    if (value < -55.0f || value > 125.0f) { recordRole(State::INVALID_VALUE, "TEMPERATURE_OUT_OF_RANGE"); return; }
+    recordRole(State::VALID, nullptr, value);
 }
 
-void TemperatureSensor::recordRole(const char* error, float value)
+void TemperatureSensor::recordRole(TemperatureMeasurementState state, const char* error, float value)
 {
-    auto& health = _health[_role];
-    health.lastError = error;
-    if (error) {
-        health.historicalLastError = error;
-        health.lastFailureMs = millis();
-        if (health.totalFailures != UINT32_MAX) ++health.totalFailures;
-        if (health.consecutiveFailures != UINT32_MAX) ++health.consecutiveFailures;
-    } else {
-        health.consecutiveFailures = 0;
-        health.lastSuccessMs = millis();
-    }
+    const uint32_t now = millis();
     auto& reading = _cycleReadings[_role];
-    reading.valid = !error;
-    reading.error = error;
-    reading.atMs = millis();
-    reading.celsius = value;
-    // Cancellation suppresses publication, but an observed failure must still
-    // invalidate heating immediately; it cannot preserve a stale valid sample.
-    if (!_discardConversion || error) _readings[_role] = reading;
-    _ambientMeasurementValid = _readings[0].valid;
-    _beerMeasurementValid = _readings[1].valid;
-    if (_readings[0].valid) _ambientTemperature = _readings[0].celsius;
-    if (_readings[1].valid) { _beerTemperature = _readings[1].celsius; _beerMeasurementMs = _readings[1].atMs; }
-    updateDiagnostic(_role, error);
+    reading = {value, !error, now, error};
+    // Discarded success cannot restore or publish a live reading. A failure
+    // still invalidates it immediately for control.
+    if (_discardConversion && !error) return;
+
+    auto& health = _health[_role];
+    const bool errorChanged = error && (!health.lastError || std::strcmp(health.lastError, error) != 0);
+    if (error) {
+        if (state == TemperatureMeasurementState::CONVERSION_ERROR ||
+            state == TemperatureMeasurementState::READ_ERROR || state == TemperatureMeasurementState::CRC_ERROR)
+            health.reachabilityConfirmed = false;
+        if (errorChanged) {
+            LOG(WARN, "TemperatureSensor", "TEMPERATURE_MEASUREMENT_FAILED role=%s error=%s", roleName(_role), error);
+        }
+        health.historicalLastError = error;
+        health.lastFailureMs = now;
+        incrementFailure(health.totalFailures);
+        incrementFailure(health.consecutiveFailures);
+    } else {
+        if (health.lastError) LOG(INFO, "TemperatureSensor", "TEMPERATURE_MEASUREMENT_RESTORED role=%s", roleName(_role));
+        health.consecutiveFailures = 0;
+        health.lastValid = reading;
+    }
+    health.measurement = state;
+    health.lastError = error;
 }
 
 bool TemperatureSensor::finishCycle()
 {
     _conversionInProgress = false;
     if (_discardConversion) { _discardConversion = false; return false; }
+    const uint32_t now = millis();
+    for (auto& reading : _cycleReadings) {
+        if (reading.valid && now - reading.atMs > _measurementMaxAgeMs)
+            reading = {DEVICE_DISCONNECTED_C, false, reading.atMs, STALE_ERROR};
+    }
     ++_completed.sequence;
     _completed.onDemand = _conversionOnDemand;
     _completed.session = _conversionSessionMeasurement;
@@ -248,23 +365,45 @@ bool TemperatureSensor::finishCycle()
     _completed.beer = _cycleReadings[1];
     const bool valid = _completed.ambient.valid && _completed.beer.valid;
     _measurementAttempted = true;
-    _lastMeasurementValid = valid;
     if (_conversionSessionMeasurement && _sessionMeasurementState == SessionMeasurementState::WAITING_RESULT && valid)
         _sessionMeasurementState = SessionMeasurementState::READY;
     return valid;
 }
 
-void TemperatureSensor::updateDiagnostic(uint8_t role, const char* error)
+bool TemperatureSensor::measurementExpired(const TemperatureSensorSnapshot& health, uint32_t now) const
 {
-    bool& initialized = role == 0 ? _ambientDiagnosticInitialized : _beerDiagnosticInitialized;
-    bool& failed = role == 0 ? _ambientDiagnosticFailed : _beerDiagnosticFailed;
-    bool& pending = role == 0 ? _ambientDiagnosticUpdatePending : _beerDiagnosticUpdatePending;
-    const char*& previous = role == 0 ? _ambientDiagnosticError : _beerDiagnosticError;
-    const bool changed = (previous == nullptr) != (error == nullptr) || (previous && error && strcmp(previous, error) != 0);
-    if ((initialized && changed) || (!initialized && error)) pending = true;
-    initialized = true;
-    failed = error != nullptr;
-    previous = error;
+    return health.hasCurrentMeasurement() && now - health.lastValid.atMs > _measurementMaxAgeMs;
+}
+
+void TemperatureSensor::expireHealth(uint32_t now)
+{
+    if (_hasBusScan && now - _lastBusScanMs > REACHABILITY_MAX_AGE_MS) _busScanExpired = true;
+    for (uint8_t role = 0; role < 2; ++role) {
+        auto& health = _health[role];
+        if (connectionExpired(health, now)) {
+            health.connection = SensorConnectionState::UNKNOWN;
+            health.reachabilityConfirmed = false;
+            LOG(DEBUG, "TemperatureSensor", "REACHABILITY_CONFIRMATION_EXPIRED role=%s", roleName(role));
+        }
+        if (measurementExpired(health, now)) {
+            health.measurement = TemperatureMeasurementState::STALE;
+            health.lastError = STALE_ERROR;
+            LOG(WARN, "TemperatureSensor", "TEMPERATURE_MEASUREMENT_STALE role=%s age_ms=%lu", roleName(role),
+                static_cast<unsigned long>(now - health.lastValid.atMs));
+        }
+    }
+}
+
+TemperatureSensorSnapshot TemperatureSensor::snapshot(uint8_t role) const
+{
+    auto health = _health[role];
+    const uint32_t now = millis();
+    if (connectionExpired(health, now)) health.connection = SensorConnectionState::UNKNOWN;
+    if (measurementExpired(health, now)) {
+        health.measurement = TemperatureMeasurementState::STALE;
+        health.lastError = STALE_ERROR;
+    }
+    return health;
 }
 
 void TemperatureSensor::requestImmediateMeasurement()
@@ -285,7 +424,10 @@ void TemperatureSensor::refresh()
 {
     if (_conversionInProgress || _discovering) return;
     if (!_assignmentsReadable) loadAssignments();
-    if (!_health[0].configured || !_health[1].configured) startDiscovery();
+    const bool missingAssignment = (!_health[0].configured && !_health[0].assignmentError) ||
+        (!_health[1].configured && !_health[1].assignmentError);
+    if (missingAssignment && (!_hasBusScan || uint32_t(millis() - _lastBusScanMs) >= TEMPERATURE_INTERVAL_MS))
+        startDiscovery();
     _immediateMeasurementRequested = true;
 }
 bool TemperatureSensor::requestDiscovery()
@@ -301,18 +443,24 @@ bool TemperatureSensor::resetSensorAssignments()
     const bool ambient = _sensorStore.clearAmbientSensor();
     const bool beer = _sensorStore.clearBeerSensor();
     // Even partial persistence failures must invalidate the old controller view.
-    _readings[0] = TemperatureReading{}; _readings[1] = TemperatureReading{};
-    _health[0].present = _health[1].present = false;
-    _ambientMeasurementValid = _beerMeasurementValid = _lastMeasurementValid = false;
+    _health[0] = TemperatureSensorSnapshot{};
+    _health[1] = TemperatureSensorSnapshot{};
+    _measurementAttempted = false;
+    _discoveredCount = 0;
+    _hasBusScan = false;
     loadAssignments();
     startDiscovery();
     _immediateMeasurementRequested = true;
     return ambient && beer;
 }
-bool TemperatureSensor::areAllSensorsConnected() { return _ambientMeasurementValid && _beerMeasurementValid; }
+bool TemperatureSensor::areAllSensorsConnected() const { return isAmbientSensorConnected() && isBeerSensorConnected(); }
 bool TemperatureSensor::isConversionInProgress() const { return _conversionInProgress; }
-float TemperatureSensor::getBeerTemperature() const { return _beerTemperature; }
-float TemperatureSensor::getAmbientTemperature() const { return _ambientTemperature; }
+float TemperatureSensor::getBeerTemperature() const { return getBeerSnapshot().currentTemperature(); }
+float TemperatureSensor::getAmbientTemperature() const { return getAmbientSnapshot().currentTemperature(); }
+bool TemperatureSensor::isBusScanFresh() const
+{
+    return _hasBusScan && !_busScanExpired && uint32_t(millis() - _lastBusScanMs) <= REACHABILITY_MAX_AGE_MS;
+}
 int TemperatureSensor::getDetectedDeviceCount() const { return _discoveredCount; }
 bool TemperatureSensor::getDetectedAddress(int index, DeviceAddress& address) const
 {
@@ -320,5 +468,11 @@ bool TemperatureSensor::getDetectedAddress(int index, DeviceAddress& address) co
     memcpy(address, _discovered[index].bytes, sizeof(DeviceAddress));
     return true;
 }
-bool TemperatureSensor::isAmbientSensorConnected() const { return _health[0].present; }
-bool TemperatureSensor::isBeerSensorConnected() const { return _health[1].present; }
+bool TemperatureSensor::isAmbientSensorConnected() const
+{
+    return getAmbientSnapshot().connection == SensorConnectionState::CONNECTED;
+}
+bool TemperatureSensor::isBeerSensorConnected() const
+{
+    return getBeerSnapshot().connection == SensorConnectionState::CONNECTED;
+}

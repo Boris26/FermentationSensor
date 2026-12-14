@@ -58,6 +58,7 @@ public:
         }
     }
     uint8_t read_bit() { return command==0xB4 || uint32_t(nowMs-busStartedAt)>=750; }
+    void write_bit(uint8_t) { assert(!busConverting); }
     uint8_t read() { return scratch[index++]; }
 };
 ''',

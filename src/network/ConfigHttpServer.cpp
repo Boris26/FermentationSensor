@@ -175,14 +175,60 @@ void appendError(String& json, bool& first, const String& error)
 }
 
 // Only cached driver state is serialized here: HTTP must never touch OneWire.
-void appendTemperatureHealth(String& json, const TemperatureSensorSnapshot& state)
+const char* connectionStateName(SensorConnectionState state)
 {
+    switch (state) {
+        case SensorConnectionState::NOT_CONFIGURED: return "NOT_CONFIGURED";
+        case SensorConnectionState::CONNECTED: return "CONNECTED";
+        case SensorConnectionState::DISCONNECTED: return "DISCONNECTED";
+        case SensorConnectionState::UNKNOWN: return "UNKNOWN";
+    }
+    return "UNKNOWN";
+}
+
+const char* temperatureMeasurementStateName(TemperatureMeasurementState state)
+{
+    switch (state) {
+        case TemperatureMeasurementState::VALID: return "VALID";
+        case TemperatureMeasurementState::CONVERSION_ERROR: return "CONVERSION_ERROR";
+        case TemperatureMeasurementState::READ_ERROR: return "READ_ERROR";
+        case TemperatureMeasurementState::CRC_ERROR: return "CRC_ERROR";
+        case TemperatureMeasurementState::INVALID_VALUE: return "INVALID_VALUE";
+        case TemperatureMeasurementState::STALE: return "STALE";
+        case TemperatureMeasurementState::UNKNOWN: return "UNKNOWN";
+    }
+    return "UNKNOWN";
+}
+
+void appendOptionalMs(String& json, bool known, uint32_t value)
+{
+    if (known) json += String(value);
+    else json += "null";
+}
+
+void appendTemperatureHealth(String& json, const TemperatureSensorSnapshot& state, uint32_t now)
+{
+    const bool connected = state.connection == SensorConnectionState::CONNECTED;
+    const bool confirmed = state.hasCurrentReachabilityConfirmation();
+    const bool cached = state.hasConfirmedReachability && state.connection != SensorConnectionState::DISCONNECTED;
     json += "{\"configured\":"; json += state.configured ? "true" : "false";
-    json += ",\"present\":"; json += state.present ? "true" : "false";
+    json += ",\"present\":"; json += connected ? "true" : "false";
+    json += ",\"connectionState\":\""; json += connectionStateName(state.connection);
+    json += "\",\"reachabilityEvidence\":\""; json += confirmed ? "CONFIRMED" : cached ? "CACHED" : "NONE";
+    json += "\",\"measurementState\":\""; json += temperatureMeasurementStateName(state.measurement);
+    json += "\",\"currentC\":";
+    if (state.hasCurrentMeasurement()) json += String(state.currentTemperature(), 2); else json += "null";
+    json += ",\"lastValidC\":";
+    if (state.lastValid.valid) json += String(state.lastValid.celsius, 2); else json += "null";
+    json += ",\"measurementAgeMs\":"; appendOptionalMs(json, state.lastValid.valid, now - state.lastValid.atMs);
     json += ",\"assignmentError\":\""; json += jsonEscape(state.assignmentError ? state.assignmentError : "");
     json += "\",\"lastError\":\""; json += jsonEscape(state.lastError ? state.lastError : "");
-    json += "\",\"lastAttemptMs\":"; json += String(state.lastAttemptMs);
-    json += ",\"lastSuccessMs\":"; json += String(state.lastSuccessMs);
+    json += "\",\"lastAttemptMs\":"; appendOptionalMs(json, state.hasAttempted, state.lastAttemptMs);
+    json += ",\"lastSuccessMs\":"; appendOptionalMs(json, state.lastValid.valid, state.lastValid.atMs);
+    json += ",\"lastReachabilityCheckMs\":"; appendOptionalMs(json, state.hasReachabilityCheck, state.lastReachabilityCheckMs);
+    json += ",\"lastConfirmedReachabilityMs\":"; appendOptionalMs(json, state.hasConfirmedReachability, state.lastConfirmedReachabilityMs);
+    json += ",\"consecutiveReachabilityFailures\":"; json += String(state.consecutiveReachabilityFailures);
+    json += ",\"totalReachabilityFailures\":"; json += String(state.totalReachabilityFailures);
     json += ",\"consecutiveFailures\":"; json += String(state.consecutiveFailures);
     json += ",\"historicalLastError\":\""; json += jsonEscape(state.historicalLastError ? state.historicalLastError : "");
     json += "\",\"lastFailureMs\":"; json += String(state.lastFailureMs);
@@ -193,8 +239,9 @@ void appendTemperatureHealth(String& json, const TemperatureSensorSnapshot& stat
 String statusJson(const MeasurementSession& session, const ServerClient& gateway,
     const TemperatureSensor& temperature, const PressureSensor& pressure)
 {
-    const auto& ambient = temperature.getAmbientSnapshot();
-    const auto& beer = temperature.getBeerSnapshot();
+    const auto ambient = temperature.getAmbientSnapshot();
+    const auto beer = temperature.getBeerSnapshot();
+    const uint32_t now = millis();
     const bool temperatureAttempted = temperature.hasMeasurementAttempted();
     const bool temperatureReady = temperature.isLastMeasurementValid();
     const bool pressureAvailable = pressure.isAvailable();
@@ -220,19 +267,22 @@ String statusJson(const MeasurementSession& session, const ServerClient& gateway
     s += ",\"ready\":"; s += temperatureReady ? "true" : "false";
     s += ",\"ambientId\":\""; s += sensorIdString(temperature.getAmbientSensorId()); s += "\"";
     s += ",\"beerId\":\""; s += sensorIdString(temperature.getBeerSensorId()); s += "\"";
-    s += ",\"ambientConnected\":"; s += temperature.isAmbientSensorConnected() ? "true" : "false";
-    s += ",\"beerConnected\":"; s += temperature.isBeerSensorConnected() ? "true" : "false";
-    s += ",\"ambientMeasurementValid\":"; s += temperature.isAmbientLastMeasurementValid() ? "true" : "false";
-    s += ",\"beerMeasurementValid\":"; s += temperature.isBeerLastMeasurementValid() ? "true" : "false";
+    s += ",\"ambientConnected\":"; s += ambient.connection == SensorConnectionState::CONNECTED ? "true" : "false";
+    s += ",\"beerConnected\":"; s += beer.connection == SensorConnectionState::CONNECTED ? "true" : "false";
+    s += ",\"ambientMeasurementValid\":"; s += ambient.hasCurrentMeasurement() ? "true" : "false";
+    s += ",\"beerMeasurementValid\":"; s += beer.hasCurrentMeasurement() ? "true" : "false";
     s += ",\"ambientC\":";
-    if (temperature.isAmbientLastMeasurementValid()) s += String(temperature.getAmbientTemperature(), 2); else s += "null";
+    if (ambient.hasCurrentMeasurement()) s += String(ambient.currentTemperature(), 2); else s += "null";
     s += ",\"beerC\":";
-    if (temperature.isBeerLastMeasurementValid()) s += String(temperature.getBeerTemperature(), 2); else s += "null";
+    if (beer.hasCurrentMeasurement()) s += String(beer.currentTemperature(), 2); else s += "null";
     s += ",\"detectedDeviceCount\":"; s += String(temperature.getDetectedDeviceCount());
     s += ",\"lastBusScanMs\":"; s += String(temperature.getLastBusScanMs());
+    s += ",\"busScanState\":\"";
+    s += !temperature.hasBusScan() ? "UNKNOWN" : temperature.isBusScanFresh() ? "RECENT" : "HISTORICAL";
+    s += '"';
     s += ",\"conversionInProgress\":"; s += temperature.isConversionInProgress() ? "true" : "false";
-    s += ",\"ambientHealth\":"; appendTemperatureHealth(s, ambient);
-    s += ",\"beerHealth\":"; appendTemperatureHealth(s, beer);
+    s += ",\"ambientHealth\":"; appendTemperatureHealth(s, ambient, now);
+    s += ",\"beerHealth\":"; appendTemperatureHealth(s, beer, now);
     s += ",\"devices\":[";
 
     bool firstDevice = true;
@@ -272,7 +322,8 @@ String statusJson(const MeasurementSession& session, const ServerClient& gateway
     else if (!beer.configured) appendError(s, firstError, "Bier-Temperatursensor nicht konfiguriert");
     if (ambient.lastError) appendError(s, firstError, String("Ambient-Messung: ") + ambient.lastError);
     if (beer.lastError) appendError(s, firstError, String("Bier-Messung: ") + beer.lastError);
-    if (temperatureAttempted && !temperatureReady) appendError(s, firstError, "Temperatursensoren liefern keine vollständige gültige Messung");
+    if (ambient.connection == SensorConnectionState::DISCONNECTED) appendError(s, firstError, "Ambient-Sensor nicht erreichbar");
+    if (beer.connection == SensorConnectionState::DISCONNECTED) appendError(s, firstError, "Biersensor nicht erreichbar");
     if (!pressureAvailable) appendError(s, firstError, "Drucksensor nicht verfügbar");
     else if (pressureAttempted && !pressureReadValid) appendError(s, firstError, String("Druckmessung fehlgeschlagen: ") + pressure.getLastReadErrorName());
     else if (pressureAttempted && !pressureReady) appendError(s, firstError, "Kein aktueller Druckmesswert");

@@ -73,10 +73,20 @@ void TemperatureController::clearControlState()
 
 void TemperatureController::setBeerTemperature(float temperatureC, bool valid, unsigned long receivedAtMs)
 {
+    TemperatureSensorSnapshot sensor;
+    sensor.connection = SensorConnectionState::CONNECTED;
+    sensor.measurement = valid ? TemperatureMeasurementState::VALID : TemperatureMeasurementState::INVALID_VALUE;
+    sensor.lastValid = {temperatureC, valid, static_cast<uint32_t>(receivedAtMs), nullptr};
+    setBeerTemperature(sensor);
+}
+
+void TemperatureController::setBeerTemperature(const TemperatureSensorSnapshot& sensor)
+{
     _hasBeerTemperature = true;
-    _beerTemperatureC = temperatureC;
-    _beerTemperatureValid = valid;
-    _beerTemperatureReceivedAtMs = receivedAtMs;
+    _beerTemperatureC = sensor.currentTemperature();
+    _beerMeasurement = sensor.measurement;
+    _beerConnection = sensor.connection;
+    _beerTemperatureReceivedAtMs = sensor.lastValid.atMs;
 }
 
 void TemperatureController::logDecision(LogLevel level, const char* event, const char* reason) const
@@ -84,7 +94,9 @@ void TemperatureController::logDecision(LogLevel level, const char* event, const
     if (!Log::enabled(level)) return;
     char current[48] = "unavailable";
     char target[48] = "unavailable";
-    if (_hasBeerTemperature && _beerTemperatureValid && std::isfinite(_beerTemperatureC)) {
+    if (_hasBeerTemperature && _beerMeasurement == TemperatureMeasurementState::VALID &&
+        _beerConnection != SensorConnectionState::DISCONNECTED && std::isfinite(_beerTemperatureC) &&
+        uint32_t(millis() - _beerTemperatureReceivedAtMs) <= _config.temperatureMeasurementMaxAgeMs) {
         std::snprintf(current, sizeof(current), "%.1f°C", _beerTemperatureC);
     }
     if (_hasControlState && _controlState.targetTemperatureValid && std::isfinite(_controlState.targetTemperatureC)) {
@@ -173,14 +185,26 @@ void TemperatureController::update(unsigned long nowMs, bool measurementPaused, 
         stopHeating(nowMs, "NO_TEMPERATURE", true);
         return;
     }
-    if (!_beerTemperatureValid || !std::isfinite(_beerTemperatureC)) {
-        _safetyReason = HeatingSafetyReason::BEER_TEMPERATURE_INVALID;
-        stopHeating(nowMs, "NO_VALID_TEMPERATURE", true);
+    if (_beerConnection == SensorConnectionState::NOT_CONFIGURED) {
+        _safetyReason = HeatingSafetyReason::BEER_SENSOR_NOT_CONFIGURED;
+        stopHeating(nowMs, "BEER_SENSOR_NOT_CONFIGURED", true);
         return;
     }
-    if (nowMs - _beerTemperatureReceivedAtMs > _config.temperatureMeasurementMaxAgeMs) {
-        _safetyReason = HeatingSafetyReason::BEER_TEMPERATURE_STALE;
-        stopHeating(nowMs, "TEMPERATURE_STALE", true);
+    if (_beerConnection == SensorConnectionState::DISCONNECTED) {
+        _safetyReason = HeatingSafetyReason::BEER_SENSOR_DISCONNECTED;
+        stopHeating(nowMs, "BEER_SENSOR_DISCONNECTED", true);
+        return;
+    }
+    if (_beerMeasurement == TemperatureMeasurementState::STALE ||
+        (_beerMeasurement == TemperatureMeasurementState::VALID &&
+         uint32_t(nowMs - _beerTemperatureReceivedAtMs) > _config.temperatureMeasurementMaxAgeMs)) {
+        _safetyReason = HeatingSafetyReason::BEER_MEASUREMENT_STALE;
+        stopHeating(nowMs, "BEER_MEASUREMENT_STALE", true);
+        return;
+    }
+    if (_beerMeasurement != TemperatureMeasurementState::VALID || !std::isfinite(_beerTemperatureC)) {
+        _safetyReason = HeatingSafetyReason::BEER_MEASUREMENT_INVALID;
+        stopHeating(nowMs, "BEER_MEASUREMENT_INVALID", true);
         return;
     }
 

@@ -52,9 +52,13 @@ Die Log-Ausgabe ist damit eine Diagnose mit begrenzter Pufferung.
 `TemperatureController` meldet die Initialisierung, Aktivierung und Deaktivierung,
 Sollwertänderungen und `Heating requested: ON/OFF` mit Istwert, Sollwert,
 Freigabe, Sequenz und Grund. Sicherheitsbedingungen wie
-`CONTROL_STATE_EXPIRED`, `TEMPERATURE_STALE` und `GATEWAY_DISCONNECTED`
+`CONTROL_STATE_EXPIRED`, `BEER_MEASUREMENT_STALE` und `GATEWAY_DISCONNECTED`
 sind auf `WARN` sichtbar. Die periodische Aktualisierung einer unveränderten
 Steuerfreigabe löst keine zusätzliche INFO-Meldung aus.
+
+`TemperatureSensor` meldet die bestätigte ROM-Erreichbarkeit und die
+Qualität des Messwerts je Rolle. Die Warnung enthält den genauen Fehlercode.
+[Erreichbarkeit und Messwertstatus](temperature-reachability.md)
 
 `HeatingActuator` meldet den initialen Zustand und Zustandswechsel als
 `[SHADOW] Heating ON` beziehungsweise `[SHADOW] Heating OFF` auf `INFO`. Der Zusatz

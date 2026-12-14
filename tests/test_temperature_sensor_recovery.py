@@ -7,7 +7,6 @@ from test_temperature_cancellation import run_cancellation_scenario
 ROOT = Path(__file__).parents[1]
 CONFIG = (ROOT / "include/config/Config.h").read_text()
 COORDINATOR = (ROOT / "src/app/SensorSessionCoordinator.cpp").read_text()
-TEMPERATURE = (ROOT / "src/sensors/TemperatureSensor.cpp").read_text()
 
 
 class TemperatureSensorRecoveryTests(unittest.TestCase):
@@ -21,10 +20,10 @@ class TemperatureSensorRecoveryTests(unittest.TestCase):
         self.assertLess(ready_return, recovery_guard)
         self.assertLess(recovery_guard, refresh)
 
-    def test_successful_measurement_becomes_steady_state_health_signal(self):
+    def test_session_readiness_uses_measurements(self):
         self.assertIn(
-            "return _ambientMeasurementValid && _beerMeasurementValid;",
-            TEMPERATURE,
+            "_sensorsReady = _temperatureSensor.isAmbientLastMeasurementValid() &&",
+            COORDINATOR,
         )
 
     def test_boot_and_recovery_request_real_async_measurement(self):

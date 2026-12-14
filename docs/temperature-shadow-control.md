@@ -89,8 +89,9 @@ Bei `CONTROL_STATE_EXPIRED` kann `control_enabled=true` stehen. Das Feld
 zeigt die zuletzt empfangene Freigabe und der Grund erklärt ihre Sperrwirkung.
 
 Wird die Anforderung blockiert, ist der neue Grund sichtbar, beispielsweise
-`MEASUREMENT_INACTIVE`, `CONTROL_DISABLED`, `NO_VALID_TEMPERATURE`,
-`TEMPERATURE_STALE`, `CONTROL_STATE_EXPIRED`, `INVALID_TARGET` oder
+`MEASUREMENT_INACTIVE`, `CONTROL_DISABLED`, `BEER_MEASUREMENT_INVALID`,
+`BEER_MEASUREMENT_STALE`, `BEER_SENSOR_DISCONNECTED`, `BEER_SENSOR_NOT_CONFIGURED`,
+`CONTROL_STATE_EXPIRED`, `INVALID_TARGET` oder
 `TARGET_REACHED`. Sicherheitsgründe werden auf `WARN` protokolliert.
 Wiederholte Schleifendurchläufe bei demselben Sperrgrund und unveränderte
 Sollwerte und Freigaben bleiben still. Der Shadow-Aktor meldet den

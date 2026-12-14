@@ -11,13 +11,16 @@ HARNESS = r'''
 #include "sensors/TemperatureSensor.h"
 #include <string>
 #include "control/TemperatureController.h"
+#include "network/Log.h"
+#include <vector>
 class Actuator:public IHeatingActuator{public:void setHeating(bool)override{}};
 SerialStub Serial;
 uint32_t nowMs=0;
 unsigned long millis(){return nowMs;}
 namespace wire { Device devices[2];int operations=0,searches=0,conversions=0,reads=0;bool failSearch=false; }
 void settle(TemperatureSensor& s){for(int i=0;i<20 && s.isDiscoveryInProgress();i++)s.update();assert(!s.isDiscoveryInProgress());}
-void cycle(TemperatureSensor& s){uint32_t seq=s.completedMeasurement().sequence;s.refresh();settle(s);for(int i=0;i<20 && s.completedMeasurement().sequence==seq;i++){s.update();nowMs+=250;}assert(s.completedMeasurement().sequence==seq+1);}
+void runCycle(TemperatureSensor& s){uint32_t seq=s.completedMeasurement().sequence;for(int i=0;i<20 && s.completedMeasurement().sequence==seq;i++){s.update();nowMs+=250;}assert(s.completedMeasurement().sequence==seq+1);}
+void cycle(TemperatureSensor& s){s.refresh();settle(s);runCycle(s);}
 void good(TemperatureSensor& s){assert(s.isAmbientLastMeasurementValid());assert(s.isBeerLastMeasurementValid());}
 
 void checkBusySlots(TemperatureSensor& sensor, bool allHigh)
@@ -56,7 +59,7 @@ void checkBusySlots(TemperatureSensor& sensor, bool allHigh)
         assert(beer.convertReadSlots == 4);
         assert(std::string(sensor.getBeerSnapshot().lastError) == "CONVERSION_BUSY_NOT_OBSERVED");
         assert(!sensor.isBeerLastMeasurementValid());
-        assert(sensor.getBeerSnapshot().present); // Previously seen by ROM/read
+        assert(sensor.isBeerSensorConnected()); // Previously seen by ROM/read
     }
 
     nowMs = beerStart + 749;
@@ -75,7 +78,209 @@ void checkBusySlots(TemperatureSensor& sensor, bool allHigh)
     if (!allHigh) assert(sensor.getBeerTemperature() == 19);
 }
 
+struct Event { LogLevel level; std::string message; };
+std::vector<Event> logEvents;
+
+unsigned logCount(LogLevel level, const char* text)
+{
+    unsigned count=0;
+    for(const auto& log:logEvents)
+        if(log.level==level && log.message.find(text)!=std::string::npos) ++count;
+    return count;
+}
+
+void repeatedFailures(TemperatureSensor& sensor, bool crc)
+{
+    wire::devices[1].corrupt=crc;
+    wire::devices[1].failConvert=!crc;
+    const auto previous=sensor.getBeerSnapshot().lastValid;
+    const auto scans=wire::searches;
+    const char* error=crc ? "SCRATCHPAD_CRC_ERROR" : "CONVERSION_BUSY_NOT_OBSERVED";
+
+    cycle(sensor);
+    assert(sensor.isBeerSensorConnected() && !sensor.isBeerLastMeasurementValid());
+    assert(!sensor.getBeerSnapshot().hasCurrentReachabilityConfirmation());
+    assert(wire::searches==scans);
+    cycle(sensor);
+    sensor.update(); // eligible ROM probe, after the second conversion has released the bus
+    auto beer=sensor.getBeerSnapshot();
+    assert(wire::searches==scans+1);
+    assert(beer.connection==SensorConnectionState::CONNECTED);
+    assert(beer.hasCurrentReachabilityConfirmation());
+    assert(beer.measurement==(crc ? TemperatureMeasurementState::CRC_ERROR :
+                                    TemperatureMeasurementState::CONVERSION_ERROR));
+    assert(std::string(beer.lastError)==error);
+    assert(beer.lastValid.celsius==previous.celsius && beer.lastValid.atMs==previous.atMs);
+    assert(beer.currentTemperature()==DEVICE_DISCONNECTED_C);
+    assert(beer.lastConfirmedReachabilityMs>beer.lastValid.atMs && beer.hasReachabilityCheck);
+    assert(beer.consecutiveFailures==2 && beer.totalFailures==2);
+    assert(beer.consecutiveReachabilityFailures==0 && beer.totalReachabilityFailures==0);
+    assert(logCount(LogLevel::WARN,error)==1);
+    assert(sensor.isAmbientLastMeasurementValid());
+
+    // A check becomes eligible while a role owns the bus. Defer it until
+    // both addressed conversions end, even when the previous errors persist.
+    nowMs=beer.lastReachabilityCheckMs+4999;
+    sensor.refresh();
+    sensor.update();
+    assert(sensor.isConversionInProgress());
+    ++nowMs;
+    const auto checks=wire::searches;
+    sensor.update();
+    assert(wire::searches==checks);
+    runCycle(sensor);
+    assert(wire::searches==checks);
+    sensor.update();
+    assert(wire::searches==checks+1);
+    assert(logCount(LogLevel::WARN,error)==1);
+    wire::devices[1]=wire::Device{};
+    cycle(sensor);
+    good(sensor);
+    assert(logCount(LogLevel::INFO,"TEMPERATURE_MEASUREMENT_RESTORED role=BEER")==1);
+}
+
+void physicalDisconnect(TemperatureSensor& sensor, uint8_t role)
+{
+    const auto health=[&](){return role==0 ? sensor.getAmbientSnapshot() : sensor.getBeerSnapshot();};
+    const auto other=[&](){return role==0 ? sensor.getBeerSnapshot() : sensor.getAmbientSnapshot();};
+    const auto checks=wire::searches;
+    const auto lastValid=health().lastValid;
+    wire::devices[role].present=false;
+    cycle(sensor);
+    cycle(sensor);
+    sensor.update();
+    assert(wire::searches==checks+1);
+    assert(health().connection==SensorConnectionState::CONNECTED);
+    assert(!health().hasCurrentReachabilityConfirmation());
+    assert(health().consecutiveReachabilityFailures==1);
+    assert(other().hasCurrentMeasurement() && other().connection==SensorConnectionState::CONNECTED);
+    assert(sensor.getDetectedDeviceCount()==2); // Initial full enumeration is historical evidence.
+
+    nowMs+=5000;
+    sensor.update();
+    assert(wire::searches==checks+2);
+    assert(health().connection==SensorConnectionState::DISCONNECTED);
+    assert(health().consecutiveReachabilityFailures==2 && health().totalReachabilityFailures==2);
+    assert(!health().hasCurrentMeasurement() && health().lastValid.atMs==lastValid.atMs);
+    assert(logCount(LogLevel::WARN,"SENSOR_UNREACHABLE")==1);
+
+    wire::devices[role].present=true;
+    wire::devices[role].value=22;
+    nowMs+=5000;
+    sensor.update();
+    assert(health().connection==SensorConnectionState::CONNECTED);
+    assert(!health().hasCurrentMeasurement());
+    assert(health().consecutiveReachabilityFailures==0 && health().totalReachabilityFailures==2);
+    runCycle(sensor); // The successful probe schedules this cycle.
+    good(sensor);
+    assert(health().currentTemperature()==22);
+    assert(logCount(LogLevel::INFO,"SENSOR_RECONNECTED")==1);
+}
+
+void staleSnapshots(TemperatureSensor& sensor)
+{
+    const auto reading=sensor.getBeerSnapshot().lastValid;
+    sensor.setMeasurementMaxAgeMs(10000);
+    nowMs=reading.atMs+10000;
+    assert(sensor.getBeerSnapshot().measurement==TemperatureMeasurementState::VALID);
+    ++nowMs;
+    auto beer=sensor.getBeerSnapshot();
+    assert(beer.measurement==TemperatureMeasurementState::STALE);
+    assert(beer.connection==SensorConnectionState::CONNECTED);
+    assert(beer.currentTemperature()==DEVICE_DISCONNECTED_C && beer.lastValid.atMs==reading.atMs);
+    sensor.update();
+    assert(logCount(LogLevel::WARN,"TEMPERATURE_MEASUREMENT_STALE role=BEER")==1);
+    sensor.update();
+    assert(logCount(LogLevel::WARN,"TEMPERATURE_MEASUREMENT_STALE role=BEER")==1);
+
+    nowMs=reading.atMs+125001;
+    const auto operations=wire::operations;
+    beer=sensor.getBeerSnapshot();
+    assert(beer.connection==SensorConnectionState::UNKNOWN && beer.hasConfirmedReachability);
+    assert(beer.lastConfirmedReachabilityMs==reading.atMs);
+    assert(!sensor.isBusScanFresh() && sensor.hasBusScan() && sensor.getDetectedDeviceCount()==2);
+    assert(wire::operations==operations);
+}
+
+void staleCycle(TemperatureSensor& sensor)
+{
+    sensor.setMeasurementMaxAgeMs(1000);
+    sensor.refresh();
+    sensor.update();
+    nowMs+=750;
+    sensor.update(); // Ambient completes and Beer starts.
+    nowMs+=1001;
+    assert(!sensor.update());
+    assert(!sensor.completedMeasurement().ambient.valid);
+    assert(std::string(sensor.completedMeasurement().ambient.error)=="TEMPERATURE_MEASUREMENT_STALE");
+    assert(sensor.completedMeasurement().beer.valid);
+    assert(sensor.getAmbientSnapshot().lastValid.valid);
+    assert(!sensor.getAmbientSnapshot().hasCurrentMeasurement());
+}
+
+void heatingReasons(TemperatureSensor& sensor)
+{
+    Actuator actuator;
+    TemperatureController controller(actuator);
+    controller.begin();
+    auto config=SensorConfig::defaults();
+    config.minimumHeatingOffTimeSeconds=0;
+    config.minimumHeatingOnTimeSeconds=1000;
+    config.temperatureMeasurementMaxAgeMs=10000;
+    controller.applyConfig(config);
+    controller.setGatewaySession(1,true);
+    TemperatureControlState state;
+    state.sequence=1;
+    state.connectionGeneration=1;
+    state.controlEnabled=true;
+    state.targetTemperatureValid=true;
+    state.targetTemperatureC=25;
+    state.receivedAtMs=nowMs;
+    assert(controller.setControlState(state));
+    const auto valid=sensor.getBeerSnapshot();
+    const auto evaluate=[&](const TemperatureSensorSnapshot& beer){
+        controller.setBeerTemperature(beer);
+        controller.update(nowMs,false,true);
+    };
+    evaluate(valid);
+    assert(controller.isHeatingRequested());
+
+    auto beer=valid;
+    beer.measurement=TemperatureMeasurementState::CRC_ERROR;
+    evaluate(beer);
+    assert(!controller.isHeatingRequested());
+    assert(controller.getSafetyReason()==HeatingSafetyReason::BEER_MEASUREMENT_INVALID);
+    assert(sensor.isAmbientLastMeasurementValid());
+
+    evaluate(valid);
+    assert(controller.isHeatingRequested());
+    beer.connection=SensorConnectionState::DISCONNECTED;
+    evaluate(beer);
+    assert(!controller.isHeatingRequested());
+    assert(controller.getSafetyReason()==HeatingSafetyReason::BEER_SENSOR_DISCONNECTED);
+
+    beer={};
+    beer.connection=SensorConnectionState::NOT_CONFIGURED;
+    evaluate(beer);
+    assert(controller.getSafetyReason()==HeatingSafetyReason::BEER_SENSOR_NOT_CONFIGURED);
+    assert(!controller.isHeatingRequested());
+
+    sensor.setMeasurementMaxAgeMs(config.temperatureMeasurementMaxAgeMs);
+    nowMs=valid.lastValid.atMs+10001;
+    evaluate(sensor.getBeerSnapshot());
+    assert(controller.getSafetyReason()==HeatingSafetyReason::BEER_MEASUREMENT_STALE);
+    assert(!controller.isHeatingRequested());
+
+    // Independent controller check protects against an old input snapshot.
+    evaluate(valid);
+    assert(controller.getSafetyReason()==HeatingSafetyReason::BEER_MEASUREMENT_STALE);
+    assert(!controller.isHeatingRequested());
+}
+
 int main(int argc,char** argv){assert(argc==2);std::string mode=argv[1];TemperatureSensorStore store;
+ Log::output().sink=[](void*,LogLevel level,const char* component,const char* message){
+  if(std::string(component)=="TemperatureSensor")logEvents.push_back({level,message});
+ };
  if(mode=="bad-id")store.beer.bytes[7]^=1;
  if(mode=="wrong-family"){store.beer.bytes[0]=0x10;store.beer.bytes[7]=wire::crc(store.beer.bytes,7);}
  if(mode=="duplicate-id")store.beer=store.ambient;
@@ -87,17 +292,32 @@ int main(int argc,char** argv){assert(argc==2);std::string mode=argv[1];Temperat
  if(mode=="blank-two"){assert(!store.hasAmbient&&!store.hasBeer);assert(!s.areAllSensorsConnected());return 0;}
  if(mode=="absent-at-boot"){
   assert(s.isAmbientLastMeasurementValid());
-  assert(!s.isBeerLastMeasurementValid()&&!s.getBeerSnapshot().present);
+  assert(!s.isBeerLastMeasurementValid()&&!s.isBeerSensorConnected());
   assert(std::string(s.getBeerSnapshot().lastError)=="CONVERSION_BUSY_NOT_OBSERVED");
   assert(wire::conversions==2&&wire::reads==1); // Ambient supplies both Presence pulses
   wire::devices[1].present=true;cycle(s);good(s);
-  assert(s.getBeerSnapshot().present);
+  assert(s.isBeerSensorConnected());
   return 0;
  }
  good(s);int searches=wire::searches;
- if(mode=="explicit-discovery"){auto beer=s.getBeerSensorId();auto ambient=s.getAmbientSensorId();s.refresh();assert(!s.isDiscoveryInProgress()&&wire::searches==searches);s.update();int operations=wire::operations;assert(!s.requestDiscovery());assert(wire::operations==operations);while(s.isConversionInProgress()){nowMs+=250;s.update();}assert(s.requestDiscovery());assert(s.isDiscoveryInProgress());settle(s);assert(wire::searches==searches+3);assert(s.getBeerSensorId().equals(beer)&&s.getAmbientSensorId().equals(ambient));}
+ if(mode=="normal-two-sensors"){
+  for(const auto& health:{s.getAmbientSnapshot(),s.getBeerSnapshot()}){
+   assert(health.connection==SensorConnectionState::CONNECTED);
+   assert(health.measurement==TemperatureMeasurementState::VALID && health.currentTemperature()==20);
+   assert(health.hasConfirmedReachability && health.lastConfirmedReachabilityMs==health.lastValid.atMs);
+   assert(health.totalFailures==0 && health.totalReachabilityFailures==0);
+  }
+  assert(logCount(LogLevel::INFO,"SENSOR_DETECTED")==2);
+  cycle(s);good(s);assert(wire::searches==searches);
+ }
+ else if(mode=="repeated-conversion-failure"||mode=="repeated-crc")repeatedFailures(s,mode=="repeated-crc");
+ else if(mode=="disconnect-ambient"||mode=="disconnect-beer")physicalDisconnect(s,mode=="disconnect-ambient"?0:1);
+ else if(mode=="stale-cache")staleSnapshots(s);
+ else if(mode=="stale-cycle")staleCycle(s);
+ else if(mode=="heating-reasons")heatingReasons(s);
+ else if(mode=="explicit-discovery"){auto beer=s.getBeerSensorId();auto ambient=s.getAmbientSensorId();s.refresh();assert(!s.isDiscoveryInProgress()&&wire::searches==searches);s.update();int operations=wire::operations;assert(!s.requestDiscovery());assert(wire::operations==operations);while(s.isConversionInProgress()){nowMs+=250;s.update();}assert(s.requestDiscovery());assert(s.isDiscoveryInProgress());settle(s);assert(wire::searches==searches+3);assert(s.getBeerSensorId().equals(beer)&&s.getAmbientSensorId().equals(ambient));}
  else if(mode=="busy-after-first-high"||mode=="busy-all-high")checkBusySlots(s,mode=="busy-all-high");
- else if(mode=="heating-safety"){Actuator actuator;TemperatureController controller(actuator);controller.begin();auto config=SensorConfig::defaults();config.minimumHeatingOffTimeSeconds=0;config.minimumHeatingOnTimeSeconds=1000;config.temperatureMeasurementMaxAgeMs=10000;controller.applyConfig(config);controller.setGatewaySession(1,true);TemperatureControlState state;state.sequence=1;state.connectionGeneration=1;state.controlEnabled=true;state.targetTemperatureValid=true;state.targetTemperatureC=25;state.receivedAtMs=nowMs;assert(controller.setControlState(state));auto control=[&](){controller.setBeerTemperature(s.getBeerTemperature(),s.isBeerLastMeasurementValid(),s.getBeerMeasurementMs());controller.update(nowMs,false,true);};control();assert(controller.isHeatingRequested());wire::devices[1].corrupt=true;cycle(s);control();assert(!controller.isHeatingRequested());wire::devices[1].corrupt=false;cycle(s);control();assert(controller.isHeatingRequested());
+ else if(mode=="heating-safety"){Actuator actuator;TemperatureController controller(actuator);controller.begin();auto config=SensorConfig::defaults();config.minimumHeatingOffTimeSeconds=0;config.minimumHeatingOnTimeSeconds=1000;config.temperatureMeasurementMaxAgeMs=10000;controller.applyConfig(config);controller.setGatewaySession(1,true);TemperatureControlState state;state.sequence=1;state.connectionGeneration=1;state.controlEnabled=true;state.targetTemperatureValid=true;state.targetTemperatureC=25;state.receivedAtMs=nowMs;assert(controller.setControlState(state));auto control=[&](){controller.setBeerTemperature(s.getBeerSnapshot());controller.update(nowMs,false,true);};control();assert(controller.isHeatingRequested());wire::devices[1].corrupt=true;cycle(s);control();assert(!controller.isHeatingRequested());wire::devices[1].corrupt=false;cycle(s);control();assert(controller.isHeatingRequested());
   wire::devices[1].failConvert=true;
   s.refresh();s.update();
   nowMs+=750;s.update();
@@ -121,9 +341,9 @@ int main(int argc,char** argv){assert(argc==2);std::string mode=argv[1];Temperat
   if(mode=="crc"){assert(std::string(s.getBeerSnapshot().lastError)=="SCRATCHPAD_CRC_ERROR");assert(wire::reads==beforeReads+2);}
   if(mode=="stale-scratchpad")assert(wire::reads==beforeReads+1);
   if(mode=="partial-recovery-erasure"){auto seq=s.completedMeasurement().sequence;s.refresh();assert(s.completedMeasurement().sequence==seq&&s.completedMeasurement().ambient.valid);}
-  if(mode=="diagnostic-reason"){s.acknowledgeBeerDiagnosticUpdate();wire::devices[1].corrupt=false;wire::devices[1].failConvert=true;cycle(s);assert(s.hasBeerDiagnosticUpdate());assert(std::string(s.getBeerDiagnosticError())=="CONVERSION_BUSY_NOT_OBSERVED");}
-  const auto failureTime=s.getBeerSnapshot().lastFailureMs;const auto totalFailures=s.getBeerSnapshot().totalFailures;wire::devices[1]=wire::Device{};s.acknowledgeBeerDiagnosticUpdate();cycle(s);assert(s.getBeerSnapshot().lastFailureMs==failureTime);assert(s.getBeerSnapshot().totalFailures==totalFailures);good(s);assert(s.hasBeerDiagnosticUpdate()&&!s.isBeerDiagnosticFailed());assert(s.getBeerSnapshot().consecutiveFailures==0);assert(s.getBeerSnapshot().historicalLastError);assert(s.getBeerSnapshot().totalFailures>=1);assert(!s.getBeerSnapshot().lastError);
- }else if(mode=="loss-during-conversion"){s.refresh();s.update();nowMs+=750;s.update();wire::devices[1].present=false;nowMs+=750;s.update();assert(s.completedMeasurement().ambient.valid&&!s.completedMeasurement().beer.valid);wire::devices[1].present=true;cycle(s);good(s);}
+  if(mode=="diagnostic-reason"){wire::devices[1].corrupt=false;wire::devices[1].failConvert=true;cycle(s);assert(std::string(s.getBeerSnapshot().lastError)=="CONVERSION_BUSY_NOT_OBSERVED");assert(logCount(LogLevel::WARN,"CONVERSION_BUSY_NOT_OBSERVED")==1);}
+  const auto failureTime=s.getBeerSnapshot().lastFailureMs;const auto totalFailures=s.getBeerSnapshot().totalFailures;wire::devices[1]=wire::Device{};cycle(s);assert(s.getBeerSnapshot().lastFailureMs==failureTime);assert(s.getBeerSnapshot().totalFailures==totalFailures);good(s);assert(logCount(LogLevel::INFO,"TEMPERATURE_MEASUREMENT_RESTORED role=BEER")==1);assert(s.getBeerSnapshot().consecutiveFailures==0);assert(s.getBeerSnapshot().historicalLastError);assert(s.getBeerSnapshot().totalFailures>=1);assert(!s.getBeerSnapshot().lastError);
+ }else if(mode=="loss-during-conversion"){s.refresh();s.update();nowMs+=750;s.update();wire::devices[1].present=false;nowMs+=750;s.update();assert(s.completedMeasurement().ambient.valid&&!s.completedMeasurement().beer.valid);assert(s.getBeerSnapshot().measurement==TemperatureMeasurementState::READ_ERROR);assert(std::string(s.getBeerSnapshot().lastError)=="SCRATCHPAD_NO_RESPONSE");wire::devices[1].present=true;cycle(s);good(s);}
  else assert(false);
 }
 '''
@@ -144,9 +364,9 @@ class TemperatureWireRegressions(unittest.TestCase):
   source=(ROOT/'src/network/ConfigHttpServer.cpp').read_text()
   body=source.split('String statusJson(',1)[1].split('ConfigHttpServer::',1)[0]
   called=set(re.findall(r'temperature\.(\w+)\(',body))
-  allowed={'getAmbientSnapshot','getBeerSnapshot','hasMeasurementAttempted','isLastMeasurementValid','getAmbientSensorId','getBeerSensorId','isAmbientSensorConnected','isBeerSensorConnected','isAmbientLastMeasurementValid','isBeerLastMeasurementValid','getAmbientTemperature','getBeerTemperature','getDetectedDeviceCount','getLastBusScanMs','isConversionInProgress','getDetectedAddress'}
+  allowed={'getAmbientSnapshot','getBeerSnapshot','hasMeasurementAttempted','isLastMeasurementValid','getAmbientSensorId','getBeerSensorId','isAmbientSensorConnected','isBeerSensorConnected','isAmbientLastMeasurementValid','isBeerLastMeasurementValid','getAmbientTemperature','getBeerTemperature','getDetectedDeviceCount','getLastBusScanMs','hasBusScan','isBusScanFresh','isConversionInProgress','getDetectedAddress'}
   self.assertTrue(called)
   self.assertEqual(called-allowed,set())
  def run_scenario(self,name):subprocess.run([str(self.binary),name],check=True,timeout=5)
-for scenario in ('busy-after-first-high','busy-all-high','explicit-discovery','heating-safety','transient-search','early-read','status-during-conversion','partial-recovery-erasure','loss-return','single-read-error-return','absent-at-boot','diagnostic-reason','blank-two','bad-id','duplicate-id','wrong-family','crc','conversion-failure','stale-scratchpad','timeout','parasite','rollover','loss-during-conversion'):
+for scenario in ('normal-two-sensors','repeated-conversion-failure','repeated-crc','disconnect-ambient','disconnect-beer','stale-cache','stale-cycle','heating-reasons','busy-after-first-high','busy-all-high','explicit-discovery','heating-safety','transient-search','early-read','status-during-conversion','partial-recovery-erasure','loss-return','single-read-error-return','absent-at-boot','diagnostic-reason','blank-two','bad-id','duplicate-id','wrong-family','crc','conversion-failure','stale-scratchpad','timeout','parasite','rollover','loss-during-conversion'):
  setattr(TemperatureWireRegressions,'test_'+scenario.replace('-','_'),lambda self,name=scenario:self.run_scenario(name))

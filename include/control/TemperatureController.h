@@ -4,6 +4,7 @@
 #include "control/IHeatingActuator.h"
 #include "control/TemperatureControlState.h"
 #include "config/SensorConfig.h"
+#include "sensors/TemperatureSnapshot.h"
 
 enum class HeatingSafetyReason {
     NONE,
@@ -12,8 +13,10 @@ enum class HeatingSafetyReason {
     TARGET_MISSING,
     TARGET_INVALID,
     BEER_TEMPERATURE_MISSING,
-    BEER_TEMPERATURE_INVALID,
-    BEER_TEMPERATURE_STALE,
+    BEER_MEASUREMENT_INVALID,
+    BEER_MEASUREMENT_STALE,
+    BEER_SENSOR_DISCONNECTED,
+    BEER_SENSOR_NOT_CONFIGURED,
     CONTROL_STATE_STALE,
     GATEWAY_DISCONNECTED,
     MEASUREMENT_PAUSED,
@@ -30,6 +33,7 @@ public:
     bool setControlState(const TemperatureControlState& state);
     void clearControlState();
     void setBeerTemperature(float temperatureC, bool valid, unsigned long receivedAtMs);
+    void setBeerTemperature(const TemperatureSensorSnapshot& sensor);
     void update(unsigned long nowMs, bool measurementPaused, bool gatewayConnected);
 
     bool isHeatingRequested() const { return _heatingRequested; }
@@ -47,8 +51,9 @@ private:
     bool _hasControlSequence = false;
     float _beerTemperatureC = 0.0f;
     bool _hasBeerTemperature = false;
-    bool _beerTemperatureValid = false;
-    unsigned long _beerTemperatureReceivedAtMs = 0;
+    SensorConnectionState _beerConnection = SensorConnectionState::UNKNOWN;
+    TemperatureMeasurementState _beerMeasurement = TemperatureMeasurementState::UNKNOWN;
+    uint32_t _beerTemperatureReceivedAtMs = 0;
     bool _begun = false;
     bool _heatingRequested = false;
     HeatingSafetyReason _safetyReason = HeatingSafetyReason::NOT_STARTED;

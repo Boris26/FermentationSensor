@@ -61,11 +61,11 @@ private:
     PressureSensor _pressureSensor;
     SerialHeatingActuator _serialHeatingActuator;
     TemperatureController _temperatureController;
+    TemperatureSensorStore _temperatureSensorStore;
+    TemperatureSensor _temperatureSensor;
     RuntimeSensorConfigTarget _runtimeConfigTarget;
     SensorConfigStore _sensorConfigStore;
     SensorConfigService _sensorConfigService;
-    TemperatureSensorStore _temperatureSensorStore;
-    TemperatureSensor _temperatureSensor;
     MeasurementButton _measurementButton;
     MeasurementSession _measurementSession;
     ConfigHttpServer _configHttpServer;

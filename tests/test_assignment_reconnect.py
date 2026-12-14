@@ -307,7 +307,7 @@ class AssignmentReconnectTests(unittest.TestCase):
             section(server, "bool ServerClient::takeRegistrationEstablished()", "bool ServerClient::takeTemperatureRequest("),
             section(server, "void ServerClient::clearFinishedBeerContext()", "const GatewayEndpoint& ServerClient::endpoint()"),
             section(server, "void ServerClient::handleMessage(", "bool ServerClient::takeTemperatureControlState("),
-            section(coordinator, "void SensorSessionCoordinator::updateSessionInput()", "void SensorSessionCoordinator::publishTemperatureDiagnostics()"),
+            coordinator[coordinator.index("void SensorSessionCoordinator::updateSessionInput()"):],
         ])
         source = directory / "assignment.cpp"
         source.write_text(PREFIX + methods + HARNESS)

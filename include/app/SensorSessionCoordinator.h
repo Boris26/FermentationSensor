@@ -46,7 +46,6 @@ private:
     void handleTemperatureRequest(bool sequenceReady);
     bool publishMeasurementState(MeasurementState state, bool force = false);
     void resetSessionRuntime(bool clearAssignment);
-    void publishTemperatureDiagnostics();
 
     TemperatureSensor& _temperatureSensor;
     PressureSensor& _pressureSensor;
@@ -61,7 +60,6 @@ private:
     MeasurementState _lastPublishedState = MeasurementState::IDLE;
     bool _hasPublishedState = false;
     bool _sensorsReady = false;
-    bool _sensorReadinessInitialized = false;
     bool _sessionInitialized = false;
     bool _initialMeasurementPending = false;
     String _temperatureRequestId;
