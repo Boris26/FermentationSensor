@@ -126,6 +126,13 @@ class MeasurementOutboxTests(unittest.TestCase):
                 BubbleActivityWindow missingPressure;
                 missingPressure.durationMs = 60000;
                 assert(!outbox.enqueueBubbleActivity(missingPressure));
+                const uint32_t sequenceCallsBeforeInvalidWindows = sequences.calls;
+                BubbleActivityWindow invalidDuration = zeroWindow;
+                invalidDuration.durationMs = 999;
+                assert(!outbox.enqueueBubbleActivity(invalidDuration));
+                invalidDuration.durationMs = 1500;
+                assert(!outbox.enqueueBubbleActivity(invalidDuration));
+                assert(sequences.calls == sequenceCallsBeforeInvalidWindows);
 
                 // Allocation fails closed without dropping or appending data.
                 const size_t sizeBeforeFailure = outbox.size();

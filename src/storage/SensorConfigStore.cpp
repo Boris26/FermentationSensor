@@ -1,4 +1,5 @@
 #include "storage/SensorConfigStore.h"
+#include "network/Log.h"
 #include <cstring>
 
 namespace {
@@ -25,6 +26,24 @@ struct LegacyV1 {
     char remoteLoggingUrl[192];
 };
 struct LegacyRecord { uint32_t magic; uint16_t version; uint16_t size; LegacyV1 config; };
+
+bool validateLoadedConfig(SensorConfig& config, bool& windowRounded)
+{
+    const uint32_t storedWindowMs = config.bubbleActivityWindowMs;
+    // Older versions accepted millisecond durations. The wire uses whole seconds.
+    if (storedWindowMs > 0 && storedWindowMs <= 3600000) {
+        config.bubbleActivityWindowMs = ((storedWindowMs + 999) / 1000) * 1000;
+    }
+    const char* error = nullptr;
+    if (!config.validate(error)) return false;
+    windowRounded = storedWindowMs != config.bubbleActivityWindowMs;
+    if (windowRounded) {
+        LOG(WARN, "SensorConfig", "SENSOR_CONFIG_WINDOW_ROUNDED,%lu,%lu",
+            static_cast<unsigned long>(storedWindowMs),
+            static_cast<unsigned long>(config.bubbleActivityWindowMs));
+    }
+    return true;
+}
 }
 
 bool SensorConfigStore::load(SensorConfig& config, bool& found)
@@ -52,16 +71,15 @@ bool SensorConfigStore::load(SensorConfig& config, bool& found)
             migrated.remoteLoggingEnabled = legacy.config.remoteLoggingEnabled;
             migrated.logLevel = legacy.config.extendedRemoteLogging ? LogLevel::DEBUG : LogLevel::INFO;
             std::memcpy(migrated.remoteLoggingUrl, legacy.config.remoteLoggingUrl, sizeof(migrated.remoteLoggingUrl));
-            const char* error = nullptr;
-            if (!migrated.validate(error)) return false;
+            bool windowRounded = false;
+            if (!validateLoadedConfig(migrated, windowRounded)) return false;
             config = migrated;
-            return saveAndVerify(config);
+            return windowRounded || saveAndVerify(config);
         }
     }
 
     Record record = {};
     if (!_storage.getBytes(KEY, &record, sizeof(record))) return false;
-    const char* error = nullptr;
     if (record.magic != MAGIC || record.size != sizeof(SensorConfig)) return false;
     if (record.version == 2) {
         // The uint8_t-backed level occupies the previous boolean's byte.
@@ -71,7 +89,8 @@ bool SensorConfigStore::load(SensorConfig& config, bool& found)
     } else if (record.version != SensorConfig::VERSION) {
         return false;
     }
-    if (!record.config.validate(error)) return false;
+    bool windowRounded = false;
+    if (!validateLoadedConfig(record.config, windowRounded)) return false;
     config = record.config;
     return true;
 }

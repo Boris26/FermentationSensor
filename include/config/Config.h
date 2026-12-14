@@ -39,11 +39,13 @@ constexpr uint8_t SESSION_LED_PIN = 3;
 
 // Temperature
 constexpr unsigned long TEMPERATURE_INTERVAL_MS = 60000;
+constexpr uint32_t TEMPERATURE_HEARTBEAT_MS = 300000;
 constexpr float TEMPERATURE_SEND_DELTA_C = SensorConfig::DEFAULT_TEMPERATURE_SEND_DELTA_C;
 
 
 // Pressure sampling and diagnostics
 constexpr unsigned long PRESSURE_SAMPLE_INTERVAL_MS = SensorConfig::DEFAULT_SAMPLE_INTERVAL_MS;
+constexpr unsigned long PRESSURE_INIT_RETRY_INTERVAL_MS = 5000;
 // Event diagnostics are useful during normal operation and are independent of
 // the high-frequency raw sample stream.
 constexpr bool PRESSURE_DIAGNOSTICS_ENABLED = SensorConfig::DEFAULT_EVENT_DIAGNOSTICS;

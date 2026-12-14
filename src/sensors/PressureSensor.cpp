@@ -1,4 +1,5 @@
 #include "sensors/PressureSensor.h"
+#include "config/Config.h"
 #include "network/Log.h"
 
 #include <Arduino.h>
@@ -50,6 +51,7 @@ void PressureSensor::begin()
 {
     LOG(DEBUG, "PressureSensor", "PressureSensor: initializing...");
 
+    _lastInitializationAttemptMs = millis();
     _readAttempted = false;
     _lastReadValid = false;
     _measurementValid = false;
@@ -68,10 +70,17 @@ void PressureSensor::begin()
 
     _available = true;
     _lastReadError = Lwlp5000ReadError::NONE;
+    _lastReadMs = millis() - _config.sampleIntervalMs;
 
     LOG(DEBUG, "PressureSensor", "PressureSensor: ready.");
 }
 
+void PressureSensor::recoverInitialization()
+{
+    if (!_available && millis() - _lastInitializationAttemptMs >= PRESSURE_INIT_RETRY_INTERVAL_MS) {
+        begin();
+    }
+}
 
 void PressureSensor::update()
 {
@@ -91,6 +100,9 @@ void PressureSensor::update()
     }
 
     _lastReadMs = now;
+    // Continue active time through invalid reads. A boundary sample belongs
+    // to the next window, and windows with no observations are counted by the FIFO.
+    _bubbleActivityAggregator.update(now);
 
     const Lwlp5000Sample sample = _driver.read();
     const bool recovered = _readAttempted && !_lastReadValid && sample.valid;
@@ -101,6 +113,7 @@ void PressureSensor::update()
     _lastReadError = sample.error;
 
     if (!sample.valid) {
+        _bubbleDetector.onInvalidSample();
         if (newFailure) {
             LOG(ERROR, "PressureSensor", "PRESSURE_READ_FAILED reason=%s", pressureReadErrorName(sample.error));
         }
@@ -110,6 +123,7 @@ void PressureSensor::update()
         ) {
             LOG(DEBUG, "PressureSensor", "PRESSURE_READ_INVALID,%lu,%s", now, pressureReadErrorName(sample.error));
         }
+        printCompletedWindowDiagnostic();
         return;
     }
 
@@ -125,10 +139,7 @@ void PressureSensor::update()
 
     if (!wasCalibrated && _bubbleDetector.isCalibrated()) {
         _bubbleActivityAggregator.start(now);
-    } else {
-        // Advance the window before assigning an event recognized at `now`.
-        // Thus a boundary event belongs only to the newly started window.
-        _bubbleActivityAggregator.update(now);
+    } else if (_bubbleDetector.isCalibrated()) {
         _bubbleActivityAggregator.recordPressureDelta(
             _pressurePa - _bubbleDetector.calibratedBaselinePa()
         );
@@ -157,41 +168,39 @@ void PressureSensor::update()
                 static_cast<unsigned long>(event.startedAtMs), static_cast<unsigned long>(event.durationMs), event.peakDeltaPa);
         }
 
-        if (
-            _bubbleActivityAggregator.hasCompletedWindow() &&
-            _bubbleActivityAggregator.completedWindowRevision() !=
-                _diagnosedWindowRevision
-        )
-        {
-            const BubbleActivityWindow& window =
-                _bubbleActivityAggregator.completedWindow();
-            LOG(DEBUG, "BubbleDetector", "BUBBLE_WINDOW,%lu,%lu,%lu,%.2f",
-                static_cast<unsigned long>(window.startedAtMs), static_cast<unsigned long>(window.durationMs),
-                static_cast<unsigned long>(window.bubbleCount), window.averagePressureDeltaPa);
-            _diagnosedWindowRevision =
-                _bubbleActivityAggregator.completedWindowRevision();
-        }
     }
+    printCompletedWindowDiagnostic();
+}
+
+void PressureSensor::printCompletedWindowDiagnostic()
+{
+    if (!_config.eventDiagnosticsEnabled ||
+        !_bubbleActivityAggregator.hasCompletedWindow() ||
+        _bubbleActivityAggregator.completedWindowRevision() == _diagnosedWindowRevision) return;
+
+    const BubbleActivityWindow& window = _bubbleActivityAggregator.completedWindow();
+    LOG(DEBUG, "BubbleDetector", "BUBBLE_WINDOW,%lu,%lu,%lu,%.2f",
+        static_cast<unsigned long>(window.startedAtMs), static_cast<unsigned long>(window.durationMs),
+        static_cast<unsigned long>(window.bubbleCount), window.averagePressureDeltaPa);
+    _diagnosedWindowRevision = _bubbleActivityAggregator.completedWindowRevision();
 }
 
 void PressureSensor::onSessionRunning()
 {
     _measurementValid = false;
-    if (_available) {
-        const unsigned long now = millis();
-        _bubbleDetector.onRunning(now);
-        _bubbleActivityAggregator.resume(now);
-    }
+    const unsigned long now = millis();
+    _lastReadMs = now - _config.sampleIntervalMs;
+    _bubbleDetector.onRunning(now);
+    _bubbleActivityAggregator.resume(now);
 }
 
 void PressureSensor::onSessionPaused()
 {
     _measurementValid = false;
-    if (_available) {
-        const unsigned long now = millis();
-        _bubbleDetector.onPaused(now);
-        _bubbleActivityAggregator.pause(now);
-    }
+    const unsigned long now = millis();
+    _bubbleDetector.onPaused(now);
+    _bubbleActivityAggregator.pause(now);
+    printCompletedWindowDiagnostic();
 }
 
 void PressureSensor::onSessionStopped()

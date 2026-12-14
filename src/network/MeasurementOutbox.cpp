@@ -54,7 +54,7 @@ bool MeasurementOutbox::enqueueBubbleActivity(
 {
     // A window without a pressure sample has no meaningful average and must not
     // be represented as a measured 0 Pa value.
-    if (window.pressureSampleCount == 0) return false;
+    if (bubbleActivityRejectionReason(window) != nullptr) return false;
 
     OutboxEntry entry = {};
     entry.type = MeasurementType::BUBBLE_ACTIVITY;
@@ -65,6 +65,15 @@ bool MeasurementOutbox::enqueueBubbleActivity(
     entry.payload.bubbleActivity.averagePressureDeltaPa =
         window.averagePressureDeltaPa;
     return enqueue(entry);
+}
+
+const char* MeasurementOutbox::bubbleActivityRejectionReason(const BubbleActivityWindow& window)
+{
+    if (window.pressureSampleCount == 0) return "NO_PRESSURE_SAMPLES";
+    if (window.durationMs < 1000 || window.durationMs % 1000 != 0) {
+        return "INVALID_WINDOW_DURATION";
+    }
+    return nullptr;
 }
 
 bool MeasurementOutbox::enqueue(const OutboxEntry& source)

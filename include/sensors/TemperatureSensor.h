@@ -31,6 +31,7 @@ public:
     bool requestDiscovery();
     bool resetSensorAssignments();
     bool isConversionInProgress() const;
+    uint32_t lastMeasurementStartedAtMs() const { return _lastMeasurementMs; }
     bool areAllSensorsConnected() const;
     void setMeasurementMaxAgeMs(uint32_t maxAgeMs) { _measurementMaxAgeMs = maxAgeMs; }
 

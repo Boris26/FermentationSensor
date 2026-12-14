@@ -30,9 +30,9 @@ void MeasurementTransport::printOverflowIfChanged(
 ) const
 {
     if (_outbox.droppedCount() == previousDroppedCount) return;
-    LOG(WARN, "MeasurementTransport", "MEASUREMENT_OUTBOX_OVERFLOW,%s,%lu,%lu",
+    LOG(WARN, "MeasurementTransport", "MEASUREMENT_OUTBOX_OVERFLOW,%s,%lu,%lu,reason=DROP_OLDEST,queueSize=%u",
         measurementTypeName(_outbox.lastDroppedType()), static_cast<unsigned long>(_outbox.lastDroppedSequence()),
-        static_cast<unsigned long>(_outbox.droppedCount()));
+        static_cast<unsigned long>(_outbox.droppedCount()), static_cast<unsigned>(_outbox.size()));
 }
 
 void MeasurementTransport::printBuffered() const
@@ -140,13 +140,18 @@ void MeasurementTransport::update(bool sequenceReady)
     }
 
     // Apply backpressure instead of evicting an outbox entry for each window.
-    // The aggregator retains ownership until enqueue has actually succeeded.
+    // The aggregator retains valid windows until enqueue succeeds.
     while (sequenceReady && !_outbox.full() &&
            _pressureSensor.hasCompletedBubbleActivityWindow()) {
+        const auto& window = _pressureSensor.completedBubbleActivityWindow();
+        if (const char* reason = MeasurementOutbox::bubbleActivityRejectionReason(window)) {
+            LOG(WARN, "MeasurementTransport", "BUBBLE_WINDOW_DISCARDED,%lu,%s",
+                static_cast<unsigned long>(window.completedAtMs), reason);
+            _pressureSensor.acknowledgeCompletedBubbleActivityWindow();
+            continue;
+        }
         const uint32_t previousDroppedCount = _outbox.droppedCount();
-        if (_outbox.enqueueBubbleActivity(
-            _pressureSensor.completedBubbleActivityWindow()
-        )) {
+        if (_outbox.enqueueBubbleActivity(window)) {
             _pressureSensor.acknowledgeCompletedBubbleActivityWindow();
             printOverflowIfChanged(previousDroppedCount);
             printBuffered();

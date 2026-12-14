@@ -89,20 +89,21 @@ void SensorSessionCoordinator::queueTemperatureIfEligible(
 
     const bool forceInitialMeasurement = _initialMeasurementPending;
     if (forceInitialMeasurement && !_temperatureSensor.isSessionMeasurementReady()) return;
-    if (!forceInitialMeasurement && !_temperaturePolicy.shouldSend(
-            measurement.beer.celsius,
-            measurement.ambient.celsius
-        )) return;
-
     const float beer = measurement.beer.celsius;
     const float ambient = measurement.ambient.celsius;
-    const bool equivalentReconnectSnapshot = !forceInitialMeasurement &&
+    const uint32_t measurementStartedAtMs = _temperatureSensor.lastMeasurementStartedAtMs();
+    if (!forceInitialMeasurement &&
+        !_temperaturePolicy.shouldSend(beer, ambient, measurementStartedAtMs)) return;
+
+    if (!forceInitialMeasurement &&
         _temperaturePolicy.isCurrentMeasurementRequested() &&
-        _transport.lastTemperatureIsEquivalent(beer, ambient);
-    if (equivalentReconnectSnapshot || _transport.bufferTemperature(
-        beer, ambient, static_cast<uint32_t>(millis())
-    )) {
-        _temperaturePolicy.recordQueuedMeasurement(beer, ambient);
+        !_temperaturePolicy.isHeartbeatDue(measurementStartedAtMs) &&
+        _transport.lastTemperatureIsEquivalent(beer, ambient)) {
+        _temperaturePolicy.clearCurrentMeasurementRequest();
+        return;
+    }
+    if (_transport.bufferTemperature(beer, ambient, static_cast<uint32_t>(millis()))) {
+        _temperaturePolicy.recordQueuedMeasurement(beer, ambient, measurementStartedAtMs);
         if (forceInitialMeasurement) _temperatureSensor.acknowledgeSessionMeasurement();
         _initialMeasurementPending = false;
     }
@@ -207,6 +208,7 @@ void SensorSessionCoordinator::updateSessionInput()
             _lastState = current;
         }
     }
+    _pressureSensor.recoverInitialization();
     if (_sessionInitialized && _session.isRunning()) _pressureSensor.update();
 }
 
