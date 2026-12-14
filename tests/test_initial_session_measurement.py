@@ -28,7 +28,7 @@ class InitialSessionMeasurementTests(unittest.TestCase):
             "void SensorSessionCoordinator::updateMeasurements"
         )]
         self.assertIn(
-            "if (!forceInitialMeasurement && !_temperaturePolicy.shouldSend(",
+            "if (!forceInitialMeasurement &&\n        !_temperaturePolicy.shouldSend(",
             queue,
         )
         self.assertIn("_transport.bufferTemperature(", queue)

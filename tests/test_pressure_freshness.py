@@ -113,6 +113,7 @@ public:
 class SensorSessionCoordinator {
 public:
     struct Temperatures {
+        uint32_t lastMeasurementStartedAtMs() const { return static_cast<uint32_t>(nowMs); }
         bool isSessionMeasurementReady() const { return true; }
         void acknowledgeSessionMeasurement() {}
         float getBeerTemperature() const { return 20; }

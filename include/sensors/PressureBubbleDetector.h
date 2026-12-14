@@ -33,6 +33,7 @@ public:
 
     void onRunning(unsigned long nowMs);
     void onPaused(unsigned long nowMs);
+    void onInvalidSample();
     bool processSample(unsigned long nowMs, float pressurePa);
 
     bool isCalibrating() const;
@@ -50,7 +51,7 @@ public:
 
 private:
     enum class Mode { UNCALIBRATED, CALIBRATING, MONITORING };
-    enum class DetectionState { IDLE, ACTIVE, REFRACTORY };
+    enum class DetectionState { IDLE, ACTIVE, REFRACTORY, WAITING_FOR_RELEASE };
 
     static constexpr size_t CALIBRATION_BLOCK_SAMPLES = 50;
     static constexpr size_t MAX_CALIBRATION_BLOCKS = 64;

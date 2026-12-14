@@ -21,7 +21,16 @@ class Lwlp5000DriverTests(unittest.TestCase):
         (temporary / "Arduino.h").write_text(textwrap.dedent(r"""
             #pragma once
             #include <stdint.h>
+            extern unsigned long testMillis;
+            inline unsigned long millis() { return testMillis; }
             inline void delay(unsigned long) {}
+            struct TestSerial {
+                template<typename T> void print(const T&) {}
+                template<typename T> void println(const T&) {}
+                void print(float, int) {}
+                void println(float, int) {}
+            };
+            extern TestSerial Serial;
         """))
         (temporary / "Wire.h").write_text(textwrap.dedent(r"""
             #pragma once
@@ -31,7 +40,7 @@ class Lwlp5000DriverTests(unittest.TestCase):
 
             class TwoWire {
             public:
-                void begin() { began = true; }
+                void begin() { began = true; ++beginCount; }
                 void beginTransmission(uint8_t address) { lastAddress = address; tx.clear(); }
                 size_t write(const uint8_t* data, size_t size) {
                     if (failWrite) return 0;
@@ -48,6 +57,7 @@ class Lwlp5000DriverTests(unittest.TestCase):
                 int read() { return response.at(readIndex++); }
 
                 bool began = false;
+                int beginCount = 0;
                 bool failWrite = false;
                 bool failTransmission = false;
                 bool shortRead = false;
@@ -62,11 +72,15 @@ class Lwlp5000DriverTests(unittest.TestCase):
         harness = temporary / "lwlp5000_driver_test.cpp"
         harness.write_text(textwrap.dedent(r"""
             #include "sensors/Lwlp5000Driver.h"
+            #include "sensors/PressureSensor.h"
+            #include <Arduino.h>
             #include <Wire.h>
             #include <cassert>
             #include <cmath>
 
             TwoWire Wire;
+            TestSerial Serial;
+            unsigned long testMillis = 0;
 
             bool closeTo(float actual, float expected, float tolerance = 0.07f)
             {
@@ -85,6 +99,86 @@ class Lwlp5000DriverTests(unittest.TestCase):
                     static_cast<uint8_t>(encodedPressure), 0,
                     static_cast<uint8_t>(temperatureRaw >> 8),
                     static_cast<uint8_t>(temperatureRaw), 0};
+            }
+
+            void runtimeLifecycle()
+            {
+                SensorConfig config = SensorConfig::defaults();
+                config.calibrationMs = 1000;
+                config.bubbleActivityWindowMs = 1000;
+                PressureSensor pressure;
+                pressure.applyConfig(config);
+                Wire.failTransmission = true;
+                pressure.begin();
+                assert(!pressure.isAvailable());
+                pressure.onSessionRunning();
+                testMillis = 4999;
+                pressure.recoverInitialization();
+                assert(Wire.beginCount == 1);
+                assert(!pressure.hasFreshMeasurement(testMillis));
+
+                testMillis = 5000;
+                Wire.failTransmission = false;
+                Wire.shortRead = true;
+                pressure.recoverInitialization();
+                assert(Wire.beginCount == 2 && pressure.isAvailable());
+                pressure.update();
+                assert(!pressure.isLastReadValid() && pressure.hasReadAttempted());
+
+                testMillis = 6000;
+                Wire.shortRead = false;
+                Wire.response = responseFor(8192);
+                pressure.update(); // first valid sample is also the first calibration sample
+                assert(pressure.hasFreshMeasurement(testMillis) && pressure.getPressurePa() == 0.0f);
+                assert(!pressure.hasFreshMeasurement(6301));
+                testMillis = 6200;
+                pressure.onSessionPaused();
+                assert(!pressure.hasFreshMeasurement(testMillis));
+                testMillis = 7200;
+                pressure.onSessionRunning();
+                assert(!pressure.hasFreshMeasurement(testMillis));
+                pressure.update();
+                testMillis = 7500;
+                pressure.onSessionPaused();
+                testMillis = 8500;
+                pressure.onSessionRunning();
+                pressure.update();
+                testMillis = 9000;
+                pressure.update(); // 1000 ms of active calibration time
+                testMillis = 9100;
+                pressure.update();
+                testMillis = 9300;
+                pressure.onSessionPaused();
+                testMillis = 12300;
+                pressure.onSessionRunning();
+                pressure.update();
+                Wire.shortRead = true;
+                testMillis = 13000;
+                pressure.update(); // boundary read fails, but earlier readings must survive
+                assert(!pressure.isLastReadValid());
+                assert(pressure.hasCompletedBubbleActivityWindow());
+                const auto& measuredWindow = pressure.completedBubbleActivityWindow();
+                assert(measuredWindow.completedAtMs == 13000);
+                assert(measuredWindow.pressureSampleCount == 2);
+                assert(measuredWindow.bubbleCount == 0);
+                assert(measuredWindow.averagePressureDeltaPa == 0.0f);
+                pressure.acknowledgeCompletedBubbleActivityWindow();
+
+                testMillis = 14000;
+                pressure.update();
+                assert(!pressure.hasCompletedBubbleActivityWindow());
+                assert(pressure.unobservedBubbleActivityWindowCount() == 1);
+                testMillis = 14100;
+                Wire.shortRead = false;
+                Wire.response = responseFor(8208);
+                pressure.update();
+                assert(pressure.hasFreshMeasurement(testMillis));
+                testMillis = 15000;
+                pressure.update();
+                assert(pressure.completedBubbleActivityWindow().averagePressureDeltaPa > 0.9f);
+                pressure.onSessionStopped();
+                assert(!pressure.hasFreshMeasurement(testMillis));
+                assert(!pressure.hasCompletedBubbleActivityWindow());
             }
 
             int main()
@@ -140,6 +234,7 @@ class Lwlp5000DriverTests(unittest.TestCase):
                 Lwlp5000Sample notInitialized = missing.read();
                 assert(!notInitialized.valid);
                 assert(notInitialized.error == Lwlp5000ReadError::NOT_INITIALIZED);
+                runtimeLifecycle();
                 return 0;
             }
         """))
@@ -148,6 +243,10 @@ class Lwlp5000DriverTests(unittest.TestCase):
             "g++", "-std=c++11", "-Wall", "-Wextra", "-Werror",
             "-I", str(temporary), "-I", str(ROOT / "include"),
             str(harness), str(ROOT / "src/sensors/Lwlp5000Driver.cpp"),
+            str(ROOT / "src/sensors/PressureSensor.cpp"),
+            str(ROOT / "src/sensors/PressureBubbleDetector.cpp"),
+            str(ROOT / "src/sensors/BubbleActivityAggregator.cpp"),
+            str(ROOT / "src/config/SensorConfig.cpp"),
             "-o", str(cls.executable),
         ], check=True)
 

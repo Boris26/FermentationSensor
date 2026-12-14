@@ -24,6 +24,10 @@ int main() {
  c.minDurationMs=4000; c.maxDurationMs=3000; assert(!c.validate(e));
  c=SensorConfig::defaults(); c.noiseFactor=std::numeric_limits<float>::quiet_NaN(); assert(!c.validate(e));
  c=SensorConfig::defaults(); c.releaseFactor=std::numeric_limits<float>::infinity(); assert(!c.validate(e));
+ c=SensorConfig::defaults(); c.bubbleActivityWindowMs=999; assert(!c.validate(e));
+ c.bubbleActivityWindowMs=1000; assert(c.validate(e));
+ c.bubbleActivityWindowMs=1500; assert(!c.validate(e));
+ c.bubbleActivityWindowMs=3600000; assert(c.validate(e));
 }'''
         with tempfile.TemporaryDirectory() as d:
             p=Path(d); (p/'test.cpp').write_text(source)
@@ -107,6 +111,18 @@ int main() {
     SensorConfigService restarted(store, target);
     assert(restarted.begin() && restarted.get() == candidate);
     assert(!Log::enabled(LogLevel::INFO) && Log::enabled(LogLevel::WARN));
+
+    SensorConfig legacyWindow = candidate;
+    legacyWindow.bubbleActivityWindowMs = 1500;
+    legacyWindow.temperatureSendDeltaC = 2.5;
+    assert(store.saveAndVerify(legacyWindow)); // Simulate an older firmware save.
+    const auto saved = flash.data;
+    const auto writes = flash.writes;
+    assert(store.load(loaded, found) && found);
+    assert(loaded.bubbleActivityWindowMs == 2000);
+    assert(loaded.temperatureSendDeltaC == 2.5);
+    assert(loaded.logLevel == candidate.logLevel);
+    assert(flash.data == saved && flash.writes == writes);
 }
 '''
         with tempfile.TemporaryDirectory() as name:

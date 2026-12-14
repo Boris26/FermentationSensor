@@ -18,7 +18,7 @@ STUBS.update({
 #include "sensors/BubbleActivityAggregator.h"
 class PressureSensor {
 public:
-    void begin() {} void update() {} void onSessionRunning() {}
+    void begin() {} void update() {} void recoverInitialization() {} void onSessionRunning() {}
     void onSessionPaused() {} void onSessionStopped() {}
     bool hasFreshMeasurement(unsigned long) const { return false; }
     unsigned long lastSuccessfulMeasurementMs() const { return 0; }
@@ -174,6 +174,26 @@ int main(int argc,char** argv) {
         assert(!f.temperature.isSessionMeasurementReady() && f.outbox.empty()); return 0;
     }
     f.boot(base);
+    if(scenario=="stable-temperature-heartbeat-and-resume") {
+        const uint32_t started=base+2000;
+        f.initial(started);
+        for (unsigned minute=1; minute<=5; ++minute) {
+            f.at(started+minute*60000);
+            f.finish();
+            assert(f.outbox.size()==(minute < 5 ? 1 : 2));
+        }
+        for (unsigned cycle=1; cycle<=3; ++cycle) {
+            f.press(); assert(f.session.isPaused());
+            f.update();
+            assert(f.outbox.size()==cycle+1);
+            ++nowMs;
+            f.start(); f.update(); f.finish();
+            assert(f.outbox.size()==cycle+2);
+            f.update();
+            assert(f.outbox.size()==cycle+2);
+        }
+        return 0;
+    }
     if(scenario=="partial-before-recovery") {
         nowMs=base+6000; corruptBeer=true; f.demand(); f.finish();
         assert(f.server.errors==0 && f.server.sent.size()==1);
@@ -367,6 +387,7 @@ def add_scenario(scenario):
 
 
 for scenario in (
+    'stable-temperature-heartbeat-and-resume',
     'stop-before-start', 'stop-during-initial', 'stop-after-ready', 'stop-after-buffer',
     'on-demand-during-stop', 'pending-demand-and-stop', 'simultaneous', 'repeated-stop',
     'restart', 'beer-change', 'pause-resume', 'ordinary-auto-survives', 'rollover',

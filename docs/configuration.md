@@ -86,10 +86,10 @@ Die maßgebliche Implementierung befindet sich in:
 | Druck | `noiseFactor` | `5.0` | `> 0 … 100` | Verstärkung des während der Kalibrierung gemessenen Rauschens |
 | Druck | `releaseFactor` | `0.40` | `0 < Wert < 1` | Faktor für die Rückkehrschwelle eines Bubble-Events |
 | Druck | `minDurationMs` | `100 ms` | `1 … 60000 ms` | Mindestdauer eines gültigen Bubble-Events |
-| Druck | `maxDurationMs` | `3000 ms` | `>= minDurationMs`, max. `300000 ms` | Maximale Dauer eines gültigen Bubble-Events |
+| Druck | `maxDurationMs` | `1000 ms` | `>= minDurationMs`, max. `300000 ms` | Maximale Dauer eines gültigen Bubble-Events |
 | Druck | `refractoryMs` | `500 ms` | `0 … 60000 ms` | Sperrzeit nach einem Event |
 | Druck | `baselineTrackingAlpha` | `0.001` | `0 < Wert < 1` | Geschwindigkeit der langsamen Baseline-Nachführung für die Bubble-Erkennung |
-| Aggregation | `windowMs` | `60000 ms` | `1 … 3600000 ms` | Länge eines technischen Aktivitätsfensters |
+| Aggregation | `windowMs` | `60000 ms` | `1000 … 3600000 ms` in Schritten zu `1000 ms` | Länge eines technischen Aktivitätsfensters |
 | Temperatur | `sendDeltaC` | `1.0 °C` | `> 0 … 50 °C` | Temperaturänderung, ab der erneut übertragen wird |
 
 Alle Fließkommazahlen müssen endlich sein. `NaN` und `Inf` werden abgelehnt.
@@ -261,12 +261,12 @@ Maximale Dauer eines gültigen Bubble-Ereignisses.
 Default:
 
 ```text
-3000 ms = 3 Sekunden
+1000 ms = 1 Sekunde
 ```
 
-Bleibt der Druck länger oberhalb der relevanten Schwelle, wird dieses Ereignis
-nicht als Bubble gezählt. Der Detektor wechselt anschließend in die Refractory-
-Phase.
+Ein zu langes Ereignis wird verworfen. Bleibt der Druck erhöht, wartet der
+Detektor auf die Freigabeschwelle, bevor die Sperrzeit beginnt. Dasselbe gilt
+für einen Puls, der über einen Lesefehler oder eine Pause hinweg anliegt.
 
 Damit werden lang anhaltende Druckänderungen nicht automatisch als einzelne
 extrem lange Blase interpretiert.
@@ -332,6 +332,11 @@ Detektions-Baseline nivelliert.
 ### `windowMs`
 
 Bestimmt die Dauer eines technischen `BUBBLE_ACTIVITY`-Fensters.
+Das Gateway erwartet ganze Sekunden. Eine neue Konfiguration mit weniger
+als 1000 ms oder ohne ganzes Vielfaches von 1000 ms erhält HTTP 400. Beim
+Laden älterer gültiger Werte rundet die Firmware im RAM auf die nächste
+ganze Sekunde auf und protokolliert `SENSOR_CONFIG_WINDOW_ROUNDED,<alt>,<neu>`.
+Diese Korrektur schreibt den Flash-Eintrag nicht um.
 
 Default:
 
@@ -348,6 +353,12 @@ Die Fensterzeit zählt nur aktive `RUNNING`-Zeit. Eine Pause verlängert das
 Fenster in realer Wandzeit entsprechend; die Pause selbst wird nicht als aktive
 Messzeit eingerechnet.
 
+Die Kalibrierung beginnt mit der ersten gültigen Druckprobe. Nach einer
+fehlgeschlagenen Initialisierung prüft die Firmware den I²C-Sensor im Abstand
+von fünf Sekunden erneut. Lesefehler liefern keinen Druckwert, unterbrechen
+aber den Fenstertakt nicht. Fenster ohne gültige Druckproben werden über
+`BUBBLE_WINDOW_UNOBSERVED` diagnostiziert und nicht übertragen.
+
 Der Default von 60 Sekunden ist besonders übersichtlich, weil er direkt einem
 Minutenfenster entspricht. Bei einer Änderung muss die auswertende UI immer die
 mitgelieferte tatsächliche Fensterdauer berücksichtigen.
@@ -356,8 +367,8 @@ mitgelieferte tatsächliche Fensterdauer berücksichtigen.
 
 ### `sendDeltaC`
 
-Bestimmt, wie stark sich mindestens eine Temperatur ändern muss, bevor erneut eine
-Temperaturmessung in die Measurement-Outbox eingestellt wird.
+Bestimmt, welche Temperaturänderung eine Einreihung vor dem regulären
+Sendetermin auslöst.
 
 Default:
 
@@ -380,8 +391,12 @@ lokal gemessen:      21.0 °C -> neue Übertragung
 Die Schwelle gilt für Bier- oder Umgebungstemperatur. Erreicht eine der beiden
 Temperaturen die Schwelle, wird das gültige Temperaturpaar übertragen.
 
-Die erste gültige Messung und ausdrücklich angeforderte aktuelle Snapshots können
-unabhängig von dieser Schwelle übertragen werden.
+Nach jedem Start oder Fortsetzen wird das erste gültige Temperaturpaar
+eingereiht. Bei regulär gültigen Proben im 60-Sekunden-Messraster wird auch
+bei unveränderten Werten nach fünf Minuten Messzeit erneut eingereiht.
+Fehlende gültige Proben und Transportverzögerungen können die tatsächliche
+Zustellung verschieben. Explizit angeforderte Snapshots bleiben unabhängig
+von dieser Schwelle.
 
 ## Beispiel für `GET /api/config`
 
@@ -399,7 +414,7 @@ unabhängig von dieser Schwelle übertragen werden.
     "noiseFactor": 5.0,
     "releaseFactor": 0.4,
     "minDurationMs": 100,
-    "maxDurationMs": 3000,
+    "maxDurationMs": 1000,
     "refractoryMs": 500,
     "baselineTrackingAlpha": 0.001
   },
@@ -430,7 +445,7 @@ Der Endpoint erwartet immer den vollständigen Parametersatz:
     "noiseFactor": 5.0,
     "releaseFactor": 0.4,
     "minDurationMs": 100,
-    "maxDurationMs": 3000,
+    "maxDurationMs": 1000,
     "refractoryMs": 500,
     "baselineTrackingAlpha": 0.001
   },

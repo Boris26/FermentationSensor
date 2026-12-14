@@ -103,7 +103,22 @@ class PressureBubbleDetectorTests(unittest.TestCase):
                 assert(!overlong.processSample(5100, 11.0f));
                 assert(!overlong.processSample(8201, 11.0f));
                 assert(!overlong.isBubbleActive());
+                assert(!overlong.processSample(8800, 11.0f));
+                assert(!overlong.processSample(9000, 10.0f));
                 assert(overlong.totalBubbleCount() == 0);
+                assert(!overlong.processSample(9600, 11.0f));
+                assert(overlong.processSample(9750, 10.0f));
+
+                PressureBubbleDetector interrupted(config());
+                calibrate(interrupted);
+                assert(!interrupted.processSample(5100, 11.0f));
+                interrupted.onInvalidSample();
+                assert(!interrupted.processSample(5300, 11.0f));
+                assert(!interrupted.processSample(5450, 10.0f));
+                assert(interrupted.totalBubbleCount() == 0);
+                assert(!interrupted.processSample(6000, 11.0f));
+                assert(interrupted.processSample(6150, 10.0f));
+                assert(interrupted.totalBubbleCount() == 1);
 
                 // Pause drops an active event; resume retains calibration.
                 PressureBubbleDetector paused(config());
@@ -113,8 +128,12 @@ class PressureBubbleDetectorTests(unittest.TestCase):
                 assert(!paused.isBubbleActive());
                 paused.onRunning(10000);
                 assert(paused.isCalibrated());
-                assert(!paused.processSample(10100, 10.0f));
+                assert(!paused.processSample(10100, 11.0f));
+                assert(!paused.processSample(10250, 10.0f));
                 assert(paused.totalBubbleCount() == 0);
+                assert(!paused.processSample(10800, 11.0f));
+                assert(paused.processSample(10950, 10.0f));
+                assert(paused.totalBubbleCount() == 1);
 
                 // Paused time does not complete an in-progress calibration.
                 PressureBubbleDetector calibrationPause(config());
@@ -129,19 +148,25 @@ class PressureBubbleDetectorTests(unittest.TestCase):
                 assert(calibrationPause.isCalibrated());
 
                 // STOP removes calibration, baseline and old bubble count. The
-                // next RUNNING edge starts a completely fresh calibration.
+                // next valid RUNNING sample starts a completely fresh calibration.
                 quiet.resetSession();
                 assert(!quiet.isCalibrated());
                 assert(!quiet.isCalibrating());
                 assert(quiet.totalBubbleCount() == 0);
                 assert(quiet.baselinePa() == 0.0f);
                 quiet.onRunning(20000);
+                assert(!quiet.isCalibrating());
+                quiet.processSample(30000, 10.0f);
                 assert(quiet.isCalibrating());
+                quiet.processSample(35000, 10.0f);
+                assert(quiet.isCalibrated());
 
                 // A new instance always starts without persisted calibration.
                 PressureBubbleDetector restarted(config());
                 assert(!restarted.isCalibrated());
                 restarted.onRunning(0);
+                assert(!restarted.isCalibrating());
+                restarted.processSample(10000, 10.0f);
                 assert(restarted.isCalibrating());
                 return 0;
             }

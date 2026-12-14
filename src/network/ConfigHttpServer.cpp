@@ -415,7 +415,8 @@ void ConfigHttpServer::processRequest()
         SensorConfig candidate = _config.get(); String parseError;
         if (!parseConfig(_body,candidate,parseError)) { respond(400,"application/json",String("{\"success\":false,\"error\":\"") + jsonEscape(parseError) + "\"}"); return; }
         const char* error = nullptr; auto result = _config.update(candidate,error);
-        if (result == SensorConfigUpdateResult::STORAGE_ERROR) respond(500,"application/json","{\"success\":false,\"error\":\"storage verification failed\"}");
+        if (result == SensorConfigUpdateResult::INVALID) respond(400,"application/json",String("{\"success\":false,\"error\":\"") + jsonEscape(error) + "\"}");
+        else if (result == SensorConfigUpdateResult::STORAGE_ERROR) respond(500,"application/json","{\"success\":false,\"error\":\"storage verification failed\"}");
         else respond(200,"application/json",result == SensorConfigUpdateResult::CHANGED ? "{\"success\":true,\"changed\":true}" : "{\"success\":true,\"changed\":false}");
     } else if (request == "PUT /api/device/name") {
         String name;

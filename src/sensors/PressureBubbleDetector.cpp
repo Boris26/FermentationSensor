@@ -40,20 +40,30 @@ void PressureBubbleDetector::onRunning(unsigned long nowMs)
         _calibrationStartedAtMs += nowMs - _pausedAtMs;
     }
     _paused = false;
-    _detectionState = DetectionState::IDLE;
-    if (_mode == Mode::UNCALIBRATED) beginCalibration(nowMs);
 }
 
 void PressureBubbleDetector::onPaused(unsigned long nowMs)
 {
     _paused = true;
     _pausedAtMs = nowMs;
-    _detectionState = DetectionState::IDLE;
+    onInvalidSample();
+    if (_detectionState != DetectionState::WAITING_FOR_RELEASE) {
+        _detectionState = DetectionState::IDLE;
+    }
+}
+
+void PressureBubbleDetector::onInvalidSample()
+{
+    // A pulse crossing an unreadable interval cannot be classified reliably.
+    if (_detectionState == DetectionState::ACTIVE) {
+        _detectionState = DetectionState::WAITING_FOR_RELEASE;
+    }
 }
 
 bool PressureBubbleDetector::processSample(unsigned long nowMs, float pressurePa)
 {
     if (_paused) return false;
+    if (_mode == Mode::UNCALIBRATED) beginCalibration(nowMs);
 
     if (_mode == Mode::CALIBRATING) {
         if (nowMs - _calibrationStartedAtMs < _config.calibrationMs) {
@@ -72,6 +82,10 @@ bool PressureBubbleDetector::processSample(unsigned long nowMs, float pressurePa
     }
 
     const float deltaPa = pressurePa - _baselinePa;
+    if (_detectionState == DetectionState::WAITING_FOR_RELEASE) {
+        if (deltaPa <= _releaseDeltaPa) enterRefractory(nowMs);
+        return false;
+    }
     if (_detectionState == DetectionState::IDLE) {
         if (deltaPa >= _triggerDeltaPa) {
             _detectionState = DetectionState::ACTIVE;
@@ -86,7 +100,11 @@ bool PressureBubbleDetector::processSample(unsigned long nowMs, float pressurePa
     if (deltaPa > _peakDeltaPa) _peakDeltaPa = deltaPa;
     const unsigned long durationMs = nowMs - _bubbleStartedAtMs;
     if (durationMs > _config.maximumDurationMs) {
-        enterRefractory(nowMs);
+        if (deltaPa > _releaseDeltaPa) {
+            _detectionState = DetectionState::WAITING_FOR_RELEASE;
+        } else {
+            enterRefractory(nowMs);
+        }
         return false;
     }
     if (deltaPa > _releaseDeltaPa) return false;

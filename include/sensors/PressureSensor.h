@@ -11,6 +11,7 @@ public:
     PressureSensor();
 
     void begin();
+    void recoverInitialization();
     void update();
     void onSessionRunning();
     void onSessionPaused();
@@ -32,6 +33,8 @@ public:
     uint32_t unobservedBubbleActivityWindowCount() const;
 
 private:
+    void printCompletedWindowDiagnostic();
+
     bool _available = false;
     bool _readAttempted = false;
     bool _lastReadValid = false;
@@ -44,5 +47,6 @@ private:
     BubbleActivityAggregator _bubbleActivityAggregator;
     uint32_t _diagnosedWindowRevision = 0;
     SensorConfig _config = SensorConfig::defaults();
+    unsigned long _lastInitializationAttemptMs = 0;
     unsigned long _lastReadMs = 0;
 };

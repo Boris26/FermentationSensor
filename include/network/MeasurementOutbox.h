@@ -70,6 +70,7 @@ public:
         uint32_t pressureValidForMs = 0
     );
     bool enqueueBubbleActivity(const BubbleActivityWindow& window);
+    static const char* bubbleActivityRejectionReason(const BubbleActivityWindow& window);
 
     bool empty() const;
     bool full() const;

@@ -186,8 +186,8 @@ int main(int argc,char** argv) {
     assert(client.support==1 && countFrames(client,"ASSIGN_MEASUREMENT_ACK")==0);
     if(scenario=="initial-assigned") return 0;
     coordinator._button.pressed=true; coordinator.updateSessionInput(); assert(session.isRunning());
-    coordinator._temperaturePolicy.recordQueuedMeasurement(20,18);
-    assert(!coordinator._temperaturePolicy.shouldSend(20,18));
+    coordinator._temperaturePolicy.recordQueuedMeasurement(20,18,0);
+    assert(!coordinator._temperaturePolicy.shouldSend(20,18,0));
     assert(transport.bufferTemperature(20,18,nowMs));
     const uint32_t oldSequence=outbox.front().sequence;
     if(scenario=="same-paused") {
@@ -212,7 +212,7 @@ int main(int argc,char** argv) {
         assert(session.getState()==state && outbox.size()==1 && outbox.isRetry());
         assert(outbox.front().sequence==oldSequence && sequences.value==value);
         assert(coordinator._temperatureController.resets==resetsBefore);
-        assert(!coordinator._temperaturePolicy.shouldSend(20,18)); return 0;
+        assert(!coordinator._temperaturePolicy.shouldSend(20,18,0)); return 0;
     }
     if(scenario=="malformed-null" || scenario=="malformed-empty" || scenario=="invalid-id") {
         registration(scenario=="malformed-null" ? "{\"type\":\"REGISTER_SENSOR_ACK\",\"beerId\":null}" :
@@ -262,7 +262,7 @@ int main(int argc,char** argv) {
     assert(!pressure.hasCompletedBubbleActivityWindow() && !pressure.hasFreshMeasurement(nowMs));
     assert(!client._hasMeasurementAcknowledgement && !client._hasPendingTemperatureControlState);
     assert(coordinator._temperatureController.resets==resetsBefore+1);
-    assert(coordinator._temperaturePolicy.shouldSend(20,18));
+    assert(coordinator._temperaturePolicy.shouldSend(20,18,0));
     assert(sequences.value>=lastOld && discarded>0);
     const std::string log=Serial.text.str();
     assert(log.find("MEASUREMENT_OUTBOX_DISCARDED reason=session_reset count="+
