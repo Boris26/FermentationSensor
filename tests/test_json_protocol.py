@@ -165,28 +165,37 @@ int main(int argc,char** argv) {
         assert(!runLoop("{\"type\":\"REGISTER_SENSOR_ACK\"}"));
         assert(runLoop(input.c_str())); // One valid grant while the session is idle.
         const std::string inactive = log;
+        assert(inactive.find("reason=MEASUREMENT_INACTIVE") != std::string::npos);
+        assert(inactive.find("HeatingActuator [SHADOW] Heating ON") == std::string::npos);
+
+        // A periodic grant with a fresh sequence still cannot heat a stopped session.
+        nowMs += 15000;
+        const char* renewed = "{\"type\":\"TEMPERATURE_CONTROL_STATE\",\"sequence\":11,\"controlEnabled\":true,\"targetTemperature\":40}";
+        assert(runLoop(renewed));
+        assert(log == inactive && !controller.isHeatingRequested());
+
         nowMs += 30000;
-        assert(!runLoop(input.c_str()));
+        assert(!runLoop(renewed));
         assert(log == inactive && !controller.isHeatingRequested());
 
         nowMs += 30001; // The duplicate did not refresh the original grant.
         session.handleButtonPress();
-        assert(!runLoop(input.c_str()) && !controller.isHeatingRequested());
+        assert(!runLoop(renewed) && !controller.isHeatingRequested());
         assert(log.find("reason=CONTROL_STATE_EXPIRED") != std::string::npos);
 
-        assert(runLoop("{\"type\":\"TEMPERATURE_CONTROL_STATE\",\"sequence\":11,\"controlEnabled\":true,\"targetTemperature\":40}"));
+        assert(runLoop("{\"type\":\"TEMPERATURE_CONTROL_STATE\",\"sequence\":12,\"controlEnabled\":true,\"targetTemperature\":40}"));
         assert(controller.isHeatingRequested());
         assert(log.find("TemperatureController Heating requested: ON, current=21.5°C, target=40.0°C") != std::string::npos);
         assert(log.find("HeatingActuator [SHADOW] Heating ON") != std::string::npos);
         const std::string heating = log;
         ++nowMs;
-        assert(runLoop("{\"type\":\"TEMPERATURE_CONTROL_STATE\",\"sequence\":12,\"controlEnabled\":true,\"targetTemperature\":40}"));
+        assert(runLoop("{\"type\":\"TEMPERATURE_CONTROL_STATE\",\"sequence\":13,\"controlEnabled\":true,\"targetTemperature\":40}"));
         assert(log == heating);
 
         session.handleButtonPress(); // Pausing immediately cancels an active request.
-        assert(!runLoop(input.c_str()) && !controller.isHeatingRequested());
+        assert(!runLoop(renewed) && !controller.isHeatingRequested());
         assert(log.find("HeatingActuator [SHADOW] Heating OFF physical_heating=false initial=false") != std::string::npos);
-        assert(log.find("TemperatureController Heating requested: OFF, current=21.5°C, target=40.0°C, heating_requested=OFF, control_enabled=true, sequence=12, reason=MEASUREMENT_INACTIVE") != std::string::npos);
+        assert(log.find("TemperatureController Heating requested: OFF, current=21.5°C, target=40.0°C, heating_requested=OFF, control_enabled=true, sequence=13, reason=MEASUREMENT_INACTIVE") != std::string::npos);
     } else if(mode=="control-sequence") {
         ServerClient client; client._hasTemperatureControlSequence=false;
         client.handleMessage("{\"sequence\":10,\"controlEnabled\":false,\"targetTemperature\":20,\"type\":\"TEMPERATURE_CONTROL_STATE\"}");

@@ -53,15 +53,29 @@ schreibt über den zentralen Logger mit der Komponente `HeatingActuator`.
 Der bisherige Aktortext lautete `Heating ON mode=SHADOW ...`. Eine Suche
 nach dem Präfix `[SHADOW]` konnte diese Meldung nicht finden.
 
-Der Empfang der Beispielnachricht mit `controlEnabled: true`, Sollwert
-`40.0` und `sequence: 10` kann reproduzierbar ohne Aktorflanke bleiben.
-Wird dieselbe Sequenz erneut gesendet, verwirft der Sensor sie. Der Zeitpunkt
-der erstmals übernommenen Freigabe bleibt gleich, sodass diese nach mehr als
-60 Sekunden abläuft. Zusätzlich sperrt der Controller die Heizung in
-`IDLE` und `PAUSED` unabhängig von einer frischen Freigabe. Bleibt die
-Heizanforderung durchgehend aus, entstehen keine späteren Aktorflanken.
-Die eingehende Einzelmeldung allein zeigt nicht, welche Bedingung im Feld
-zutraf.
+### Bestätigte Ursache am Gerät
+
+Am 14. Dezember 2026 zeigte die Status-API des Sensors um 12:23 Uhr MEZ
+`measurementState=IDLE`. Das Gateway war verbunden und registriert. Die
+Biertemperatur war gültig und lag bei 21,12 °C. In VictoriaLogs hatten
+`CONTROL_STATE_ACCEPTED`, `CONTROL_ENABLED` und
+`TARGET_TEMPERATURE_CHANGED target_c=40.00` die Übernahme der Freigabe und
+des Sollwerts bereits bestätigt. Der Controller meldete
+`HEATING_INHIBITED reason=measurement_paused`. Dieser ältere Name gilt für
+`IDLE` und `PAUSED`. Die neue Meldung verwendet `MEASUREMENT_INACTIVE`.
+
+Die empfangenen Sequenzen 41 bis 50 stiegen im Abstand von etwa 15 Sekunden.
+Im untersuchten Lauf sperrte die inaktive Messsitzung die Heizung. VictoriaLogs
+enthielt den initialen AUS-Zustand des Shadow-Aktors und keine ON-Flanke.
+Ohne ON-Flanke entsteht danach auch keine OFF-Flanke. Der Status meldete auf
+dem Sensor den Firmwarestand `ce59294`. Die erweiterten Meldungen stehen ab
+Firmware-Commit `329c165` zur Verfügung. Beim Wechsel der Messsitzung auf
+`RUNNING` kann der Controller bei gültiger Freigabe und ausreichender
+Temperaturdifferenz nach Ablauf der Mindest-Ausschaltzeit Heizen anfordern.
+
+Der separate Fall einer tatsächlich wiederholten `sequence: 10` ist im
+Hosttest abgedeckt. Dabei behält die erstmals angenommene Freigabe ihren
+Empfangszeitpunkt und läuft nach mehr als 60 Sekunden ab.
 
 ## Logging
 
@@ -85,8 +99,9 @@ initialen AUS-Zustand einmal und danach seine Schaltflanken. [Logging](logging.m
 ## Validierung
 
 - Der Hosttest für den WebSocket-Pfad nimmt das Beispiel mit Sequenz 10 an,
-  bestätigt die Sperre bei inaktiver Messung und lässt die Freigabe trotz
-  Wiederholung ablaufen. Eine neue Sequenz erzeugt bei laufender Messung
+  bestätigt die Sperre bei inaktiver Messung auch bei erneuerter Freigabe
+  und lässt die Freigabe bei wiederholter Sequenz ablaufen. Eine neue
+  Sequenz erzeugt bei laufender Messung
   `Heating requested: ON` und `[SHADOW] Heating ON`. Eine Pause löst beide
   OFF-Meldungen aus.
 - Die Controller-Tests decken den einmaligen Initialzustand, Soll- und
@@ -95,4 +110,8 @@ initialen AUS-Zustand einmal und danach seine Schaltflanken. [Logging](logging.m
 - Der Nano-ESP32-Firmware-Build war erfolgreich. Von 364 Host-Tests
   bestanden 363. Der bekannte Test zur abweichenden D3/D6-Belegung
   scheitert weiterhin.
-- Ein Live-Test am Gerät und mit dessen VictoriaLogs-Server steht aus.
+- 78 relevante Hosttests für Controller, WebSocket und Remote-Logging
+  bestanden nach der Live-Diagnose erneut.
+- Status-API und VictoriaLogs bestätigten den Sperrgrund auf der
+  installierten Firmware. Die Schaltflanken der korrigierten Firmware
+  wurden im Hosttest geprüft.
