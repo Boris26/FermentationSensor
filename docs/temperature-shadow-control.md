@@ -8,7 +8,7 @@ Diese Firmware enthält ausschließlich eine simulierte Heizanforderung. `Serial
 
 - `TemperatureController` wertet Isttemperatur, Sollwert, Regelfreigabe, Hysterese, Schaltzeiten und Sicherheitszustände aus.
 - `IHeatingActuator` trennt die Regelungslogik vom Aktor.
-- `SerialHeatingActuator` protokolliert `Heating ON` und `Heating OFF` auf `INFO` unter der Komponente `HeatingActuator`. Die Meldungen enthalten `mode=SHADOW physical_heating=false`.
+- `SerialHeatingActuator` protokolliert `[SHADOW] Heating ON` und `[SHADOW] Heating OFF` auf `INFO` unter der Komponente `HeatingActuator`. Die Meldungen enthalten `physical_heating=false` und beim Startzustand `initial=true`.
 - `ServerClient` empfängt `TEMPERATURE_CONTROL_STATE` über die bestehende WebSocket-Verbindung.
 - `FermentationSensorApplication` führt den Controller unabhängig vom Messwert-Transfer aus.
 
@@ -38,12 +38,61 @@ Die simulierte Heizanforderung wird unverzüglich AUS geschaltet bei fehlender o
 
 Nach Neustart wird der Aktor einmalig AUS gesetzt. Es wird kein alter Steuerzustand wiederhergestellt.
 
+## Diagnose fehlender Heizmeldungen
+
+`ServerClient::handleIncomingMessages()` leitet Textframes an `handleMessage()`
+weiter. `WS_RX` entsteht vor den fachlichen Prüfungen. Danach prüft
+`ServerClient` Registrierung, Felder und Sequenz und speichert einen
+gültigen Zustand für die aktuelle Verbindung. `takeTemperatureControlState()`
+übergibt ihn einmalig an `FermentationSensorApplication::update()`, das zuerst
+die Gateway-Session setzt und dann den Zustand an `TemperatureController::setControlState()`
+weitergibt. Anschließend übergibt die Anwendung die letzte Biertemperatur und
+ruft `TemperatureController::update()` auf. Eine tatsächliche Änderung der
+Heizanforderung ruft `SerialHeatingActuator::setHeating()` auf. Der Aktor
+schreibt über den zentralen Logger mit der Komponente `HeatingActuator`.
+Der bisherige Aktortext lautete `Heating ON mode=SHADOW ...`. Eine Suche
+nach dem Präfix `[SHADOW]` konnte diese Meldung nicht finden.
+
+Der Empfang der Beispielnachricht mit `controlEnabled: true`, Sollwert
+`40.0` und `sequence: 10` kann reproduzierbar ohne Aktorflanke bleiben.
+Wird dieselbe Sequenz erneut gesendet, verwirft der Sensor sie. Der Zeitpunkt
+der erstmals übernommenen Freigabe bleibt gleich, sodass diese nach mehr als
+60 Sekunden abläuft. Zusätzlich sperrt der Controller die Heizung in
+`IDLE` und `PAUSED` unabhängig von einer frischen Freigabe. Bleibt die
+Heizanforderung durchgehend aus, entstehen keine späteren Aktorflanken.
+Die eingehende Einzelmeldung allein zeigt nicht, welche Bedingung im Feld
+zutraf.
+
 ## Logging
 
-Zustandswechsel und Sicherheitsereignisse werden unter `TemperatureController` protokolliert. Die Heizanforderung enthält den Grund für die jeweilige Änderung. Unveränderte Steuerfreigaben und Sperrgründe unterdrücken Wiederholungen. [Logging](logging.md)
+`TemperatureController` meldet die Aktivierung und Deaktivierung durch das
+Gateway, Sollwertänderungen und `Heating requested: ON` beziehungsweise
+`Heating requested: OFF` auf `INFO`. Die Meldungen enthalten die letzte
+Biertemperatur, den Sollwert, die aktuelle Heizanforderung, die empfangene
+Steuerungsfreigabe, die angewandte Sequenz und den Entscheidungsgrund.
+`unavailable` kennzeichnet einen fehlenden oder ungültigen Temperaturwert.
+Bei `CONTROL_STATE_EXPIRED` kann `control_enabled=true` stehen. Das Feld
+zeigt die zuletzt empfangene Freigabe und der Grund erklärt ihre Sperrwirkung.
+
+Wird die Anforderung blockiert, ist der neue Grund sichtbar, beispielsweise
+`MEASUREMENT_INACTIVE`, `CONTROL_DISABLED`, `NO_VALID_TEMPERATURE`,
+`TEMPERATURE_STALE`, `CONTROL_STATE_EXPIRED`, `INVALID_TARGET` oder
+`TARGET_REACHED`. Sicherheitsgründe werden auf `WARN` protokolliert.
+Wiederholte Schleifendurchläufe bei demselben Sperrgrund und unveränderte
+Sollwerte und Freigaben bleiben still. Der Shadow-Aktor meldet den
+initialen AUS-Zustand einmal und danach seine Schaltflanken. [Logging](logging.md)
 
 ## Validierung
 
-- Nano-ESP32-Firmware wurde lokal erfolgreich gebaut.
-- Hosttests decken Controller-Vertrag, Serial-Aktor, WebSocket-Steuerzustand und Konfigurationsfelder ab.
-- Keine reale Hardwareansteuerung, kein Flashen und keine ESP-NOW-Implementierung wurden durchgeführt.
+- Der Hosttest für den WebSocket-Pfad nimmt das Beispiel mit Sequenz 10 an,
+  bestätigt die Sperre bei inaktiver Messung und lässt die Freigabe trotz
+  Wiederholung ablaufen. Eine neue Sequenz erzeugt bei laufender Messung
+  `Heating requested: ON` und `[SHADOW] Heating ON`. Eine Pause löst beide
+  OFF-Meldungen aus.
+- Die Controller-Tests decken den einmaligen Initialzustand, Soll- und
+  Freigabewechsel, geänderte Sperrgründe, deren Deduplizierung und die
+  Diagnosewerte in den Meldungen ab.
+- Der Nano-ESP32-Firmware-Build war erfolgreich. Von 364 Host-Tests
+  bestanden 363. Der bekannte Test zur abweichenden D3/D6-Belegung
+  scheitert weiterhin.
+- Ein Live-Test am Gerät und mit dessen VictoriaLogs-Server steht aus.

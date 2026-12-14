@@ -36,7 +36,9 @@ PREFIX = r'''
 #include "Arduino.h"
 #include "network/Log.h"
 #include "network/BoundedJson.h"
-#include "control/TemperatureControlState.h"
+#include "control/SerialHeatingActuator.h"
+#include "control/TemperatureController.h"
+#include "session/MeasurementSession.h"
 #include "config/SensorConfig.h"
 #include <cassert>
 #include <cmath>
@@ -49,6 +51,7 @@ constexpr size_t MAX_BODY=2048;
 class ServerClient {
 public:
     static constexpr size_t MAX_WEBSOCKET_MESSAGE_SIZE=256;
+    bool _connected=true;
     bool _registered=true,_hasMeasurementAcknowledgement=false,_registrationEstablished=false;
     uint32_t _measurementAcknowledgementSequence=17;
     bool _hasPendingMeasurementAssignment=false,_assignmentAcknowledgementRequired=false;
@@ -59,6 +62,7 @@ public:
     TemperatureControlState _pendingTemperatureControlState;
     unsigned busy=0;
     void handleMessage(const String&);
+    bool takeTemperatureControlState(TemperatureControlState&);
     void logInvalidMessage(const char*);
     bool _invalidMessageLogged=false;
     unsigned long _lastInvalidMessageMs=0;
@@ -129,6 +133,60 @@ int main(int argc,char** argv) {
         client._registered=false;
         client.handleMessage("{\"type\":\"REGISTER_SENSOR_ACK\"}");
         assert(client._pendingMeasurementAssignment.isEmpty());
+    } else if(mode=="heating-path") {
+        std::string log;
+        Log::output().context = &log;
+        Log::output().sink = [](void* context, LogLevel level, const char* component, const char* message) {
+            if (level < LogLevel::INFO) return;
+            *static_cast<std::string*>(context) += std::string(component) + " " + message + "\n";
+        };
+
+        ServerClient client;
+        client._registered = false;
+        client._hasTemperatureControlSequence = false;
+        SerialHeatingActuator actuator;
+        TemperatureController controller(actuator);
+        MeasurementSession session;
+        actuator.begin();
+        controller.begin();
+        session.begin();
+        const auto runLoop = [&](const char* json) {
+            client.handleMessage(json);
+            controller.setGatewaySession(client._connectionGeneration, client._connected && client._registered);
+            TemperatureControlState state;
+            const bool received = client.takeTemperatureControlState(state);
+            if (received) assert(controller.setControlState(state));
+            controller.setBeerTemperature(21.5, true, nowMs);
+            controller.update(nowMs, !session.isRunning(), client._connected && client._registered);
+            return received;
+        };
+
+        assert(!runLoop(input.c_str())); // Unregistered gateway frames cannot reach the actuator.
+        assert(!runLoop("{\"type\":\"REGISTER_SENSOR_ACK\"}"));
+        assert(runLoop(input.c_str())); // One valid grant while the session is idle.
+        const std::string inactive = log;
+        nowMs += 30000;
+        assert(!runLoop(input.c_str()));
+        assert(log == inactive && !controller.isHeatingRequested());
+
+        nowMs += 30001; // The duplicate did not refresh the original grant.
+        session.handleButtonPress();
+        assert(!runLoop(input.c_str()) && !controller.isHeatingRequested());
+        assert(log.find("reason=CONTROL_STATE_EXPIRED") != std::string::npos);
+
+        assert(runLoop("{\"type\":\"TEMPERATURE_CONTROL_STATE\",\"sequence\":11,\"controlEnabled\":true,\"targetTemperature\":40}"));
+        assert(controller.isHeatingRequested());
+        assert(log.find("TemperatureController Heating requested: ON, current=21.5°C, target=40.0°C") != std::string::npos);
+        assert(log.find("HeatingActuator [SHADOW] Heating ON") != std::string::npos);
+        const std::string heating = log;
+        ++nowMs;
+        assert(runLoop("{\"type\":\"TEMPERATURE_CONTROL_STATE\",\"sequence\":12,\"controlEnabled\":true,\"targetTemperature\":40}"));
+        assert(log == heating);
+
+        session.handleButtonPress(); // Pausing immediately cancels an active request.
+        assert(!runLoop(input.c_str()) && !controller.isHeatingRequested());
+        assert(log.find("HeatingActuator [SHADOW] Heating OFF physical_heating=false initial=false") != std::string::npos);
+        assert(log.find("TemperatureController Heating requested: OFF, current=21.5°C, target=40.0°C, heating_requested=OFF, control_enabled=true, sequence=12, reason=MEASUREMENT_INACTIVE") != std::string::npos);
     } else if(mode=="control-sequence") {
         ServerClient client; client._hasTemperatureControlSequence=false;
         client.handleMessage("{\"sequence\":10,\"controlEnabled\":false,\"targetTemperature\":20,\"type\":\"TEMPERATURE_CONTROL_STATE\"}");
@@ -185,6 +243,7 @@ class JsonProtocolTests(unittest.TestCase):
             server[canonical_start:canonical_end], "\n",
             section(server, "void ServerClient::queueMeasurementAssignment(", "bool ServerClient::takeMeasurementAssignment("),
             section(server, "void ServerClient::handleMessage(", "bool ServerClient::sendMeasurement("),
+            section(server, "bool ServerClient::takeTemperatureControlState(", "void ServerClient::clearTemperatureControlState("),
             section(http, "bool readLogLevel(", "String configJson("),
             section(http, "String jsonEscape(const String& input)\n{", "\n}\n\nConfigHttpServer::ConfigHttpServer"),
         ])
@@ -194,7 +253,9 @@ class JsonProtocolTests(unittest.TestCase):
         subprocess.run([
             "g++", "-std=c++14", "-Wall", "-Wextra", "-Werror", "-I", str(directory),
             "-I", str(ROOT / "include"), str(source), str(ROOT / "src/network/BoundedJson.cpp"),
-            str(ROOT / "src/config/SensorConfig.cpp"), "-o", str(cls.executable),
+            str(ROOT / "src/config/SensorConfig.cpp"),
+            str(ROOT / "src/control/TemperatureController.cpp"), str(ROOT / "src/control/SerialHeatingActuator.cpp"),
+            str(ROOT / "src/session/MeasurementSession.cpp"), "-o", str(cls.executable),
         ], check=True)
 
     def run_mode(self, mode, text=""):
@@ -214,6 +275,11 @@ class JsonProtocolTests(unittest.TestCase):
 
     def test_existing_messages_accept_any_field_order(self): self.run_mode("message-order")
     def test_control_sequence_and_connection_generation_survive_parser_change(self): self.run_mode("control-sequence")
+
+    def test_websocket_grant_reaches_shadow_actuator_only_with_active_measurement(self):
+        self.run_mode("heating-path", json.dumps({
+            "controlEnabled": True, "targetTemperature": 40.0, "type": "TEMPERATURE_CONTROL_STATE", "sequence": 10,
+        }))
 
     def test_malformed_messages_never_mutate_state(self):
         for text in ('{"type":"STOP_MEASUREMENT",', '{"type":"STOP_MEASUREMENT"}garbage',

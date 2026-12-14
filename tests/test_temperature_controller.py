@@ -44,47 +44,94 @@ int main() {
         return hits;
     };
 
+    const auto controllerEvents = [&](LogLevel level, const char* message) {
+        return count(level, "TemperatureController", message);
+    };
+    const auto actuatorEvents = [&](const char* message) {
+        return count(LogLevel::INFO, "HeatingActuator", message);
+    };
+
     SerialHeatingActuator actuator;
     TemperatureController controller(actuator);
     actuator.begin();
+    actuator.begin();
     controller.begin();
-    assert(count(LogLevel::INFO, "HeatingActuator", "Heating OFF mode=SHADOW physical_heating=false initial=true") == 1);
+    assert(actuatorEvents("[SHADOW] Heating OFF physical_heating=false initial=true") == 1);
     auto config = SensorConfig::defaults();
     config.minimumHeatingOffTimeSeconds = 0;
     controller.applyConfig(config);
     controller.setGatewaySession(1, true);
     TemperatureControlState state;
-    state.targetTemperatureC = 20;
+    state.targetTemperatureC = 40;
     state.targetTemperatureValid = state.controlEnabled = true;
     state.connectionGeneration = 1;
+    state.sequence = 10;
+    state.receivedAtMs = 1;
     assert(controller.setControlState(state));
+    assert(controllerEvents(LogLevel::INFO, "Temperature control enabled") == 1);
+    assert(controllerEvents(LogLevel::INFO, "Target temperature changed, current=unavailable, target=40.0°C") == 1);
+    controller.update(1, true, true);
+    assert(controllerEvents(LogLevel::INFO, "heating_requested=OFF, control_enabled=true, sequence=10, reason=MEASUREMENT_INACTIVE") == 1);
     controller.update(1, false, true);
-    assert(count(LogLevel::WARN, "TemperatureController", "reason=beer_temperature_missing") == 1);
-    controller.setBeerTemperature(18, true, 2);
+    assert(controllerEvents(LogLevel::WARN, "reason=NO_TEMPERATURE") == 1);
+    controller.setBeerTemperature(21.5, true, 2);
     controller.update(2, false, true);
     assert(controller.isHeatingRequested());
-    assert(count(LogLevel::INFO, "HeatingActuator", "Heating ON mode=SHADOW physical_heating=false") == 1);
-    assert(count(LogLevel::INFO, "TemperatureController", "TARGET_TEMPERATURE_CHANGED target_c=20.00") == 1);
+    assert(actuatorEvents("[SHADOW] Heating ON physical_heating=false initial=false") == 1);
+    assert(controllerEvents(LogLevel::INFO, "Heating requested: ON, current=21.5°C, target=40.0°C, heating_requested=ON, control_enabled=true") == 1);
     const auto before = log.size();
+    assert(!controller.setControlState(state));
     state.sequence++;
     state.receivedAtMs = 3;
     assert(controller.setControlState(state));
+    controller.setBeerTemperature(21.6, true, 3);
     controller.update(3, false, true);
     assert(log.size() == before);
 
     state.sequence++;
-    state.targetTemperatureC = 21;
+    state.targetTemperatureC = 41;
     assert(controller.setControlState(state));
-    assert(count(LogLevel::INFO, "TemperatureController", "TARGET_TEMPERATURE_CHANGED target_c=21.00") == 1);
+    assert(controllerEvents(LogLevel::INFO, "Target temperature changed, current=21.6°C, target=41.0°C") == 1);
     controller.update(60004, false, true);
     assert(!controller.isHeatingRequested());
-    assert(count(LogLevel::INFO, "HeatingActuator", "Heating OFF mode=SHADOW physical_heating=false") == 2);
-    assert(count(LogLevel::WARN, "TemperatureController", "HEATING_SAFETY_INHIBIT reason=control_state_stale") == 1);
-    assert(count(LogLevel::INFO, "TemperatureController", "enabled=false reason=control_state_stale") == 1);
+    assert(actuatorEvents("[SHADOW] Heating OFF") == 2);
+    assert(controllerEvents(LogLevel::WARN, "reason=CONTROL_STATE_EXPIRED") == 1);
+    assert(controllerEvents(LogLevel::INFO, "Heating requested: OFF, current=21.6°C, target=41.0°C, heating_requested=OFF, control_enabled=true, sequence=12, reason=CONTROL_STATE_EXPIRED") == 1);
+    const auto afterExpiry = log.size();
     controller.update(60005, false, true);
-    assert(count(LogLevel::WARN, "TemperatureController", "reason=control_state_stale") == 1);
-    controller.update(60006, false, false);
-    assert(count(LogLevel::WARN, "TemperatureController", "reason=gateway_disconnected") == 1);
+    assert(log.size() == afterExpiry);
+
+    state.sequence++;
+    state.receivedAtMs = 60006;
+    state.controlEnabled = false;
+    assert(controller.setControlState(state));
+    controller.update(60006, false, true);
+    assert(controllerEvents(LogLevel::INFO, "Temperature control disabled") == 1);
+    assert(controllerEvents(LogLevel::INFO, "control_enabled=false, sequence=13, reason=CONTROL_DISABLED") == 2);
+
+    state.sequence++;
+    state.controlEnabled = true;
+    state.targetTemperatureC = 101;
+    assert(controller.setControlState(state));
+    controller.update(60007, false, true);
+    assert(controllerEvents(LogLevel::WARN, "reason=INVALID_TARGET") == 1);
+    state.sequence++;
+    state.targetTemperatureC = 40;
+    state.receivedAtMs = 180004;
+    assert(controller.setControlState(state));
+    controller.update(180004, false, true);
+    assert(controllerEvents(LogLevel::WARN, "reason=TEMPERATURE_STALE") == 1);
+
+    controller.setBeerTemperature(0, false, 180005);
+    controller.update(180005, false, true);
+    assert(controllerEvents(LogLevel::WARN, "reason=NO_VALID_TEMPERATURE") == 1);
+    controller.setBeerTemperature(40, true, 180006);
+    controller.update(180006, false, true);
+    assert(controllerEvents(LogLevel::INFO, "reason=TARGET_REACHED") == 1);
+    assert(actuatorEvents("[SHADOW] Heating ON") == 1);
+    assert(actuatorEvents("[SHADOW] Heating OFF") == 2);
+    controller.update(180007, false, false);
+    assert(controllerEvents(LogLevel::WARN, "reason=GATEWAY_DISCONNECTED") == 1);
 }
 '''
         with tempfile.TemporaryDirectory() as name:

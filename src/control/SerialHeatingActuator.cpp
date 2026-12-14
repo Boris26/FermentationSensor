@@ -3,7 +3,6 @@
 
 void SerialHeatingActuator::begin()
 {
-    _initialized = false;
     setHeating(false);
 }
 
@@ -13,6 +12,6 @@ void SerialHeatingActuator::setHeating(bool enabled)
     const bool initial = !_initialized;
     _initialized = true;
     _heating = enabled;
-    LOG(INFO, "HeatingActuator", "Heating %s mode=SHADOW physical_heating=false initial=%s",
+    LOG(INFO, "HeatingActuator", "[SHADOW] Heating %s physical_heating=false initial=%s",
         enabled ? "ON" : "OFF", initial ? "true" : "false");
 }

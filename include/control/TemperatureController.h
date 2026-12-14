@@ -57,6 +57,7 @@ private:
 
     const char* _lastOffReason = nullptr;
 
+    void logDecision(LogLevel level, const char* event, const char* reason) const;
     void applyHeating(bool enabled, unsigned long nowMs, const char* reason);
     void stopHeating(unsigned long nowMs, const char* reason, bool safety);
 };

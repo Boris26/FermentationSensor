@@ -10,11 +10,12 @@ TemperatureController::TemperatureController(IHeatingActuator& actuator)
 
 void TemperatureController::begin()
 {
+    const bool initial = !_begun;
     _begun = true;
     _heatingRequested = false;
     _lastHeatingOffMs = millis();
     _actuator.setHeating(false);
-    LOG(INFO, "TemperatureController", "TEMPERATURE_CONTROLLER_INITIALIZED heating_requested=false reason=waiting_for_control_state");
+    if (initial) logDecision(LogLevel::INFO, "Temperature controller initialized", "NO_CONTROL_STATE");
 }
 
 void TemperatureController::applyConfig(const SensorConfig& config)
@@ -29,7 +30,7 @@ void TemperatureController::setGatewaySession(uint32_t generation, bool register
         clearControlState();
         const unsigned long now = millis();
         if (_heatingRequested) {
-            stopHeating(now, registered ? "gateway_session_changed" : "gateway_disconnected", true);
+            stopHeating(now, registered ? "GATEWAY_SESSION_CHANGED" : "GATEWAY_DISCONNECTED", true);
         }
     }
     if (newSession) {
@@ -50,24 +51,17 @@ bool TemperatureController::setControlState(const TemperatureControlState& state
         (std::isnan(_controlState.targetTemperatureC) && std::isnan(state.targetTemperatureC));
     const bool targetChanged = !_hasControlState || _controlState.targetTemperatureValid != state.targetTemperatureValid ||
         (state.targetTemperatureValid && !sameTarget);
-    if (enabledChanged || targetChanged) {
-        LOG(INFO, "TemperatureController", "CONTROL_STATE_ACCEPTED sequence=%lu enabled=%s",
-            static_cast<unsigned long>(state.sequence), state.controlEnabled ? "true" : "false");
-    }
-    if (enabledChanged) {
-        LOG(INFO, "TemperatureController", state.controlEnabled ? "CONTROL_ENABLED" : "CONTROL_DISABLED");
-    }
-    if (targetChanged) {
-        if (state.targetTemperatureValid) {
-            LOG(INFO, "TemperatureController", "TARGET_TEMPERATURE_CHANGED target_c=%.2f", state.targetTemperatureC);
-        } else {
-            LOG(INFO, "TemperatureController", "TARGET_TEMPERATURE_CHANGED target_c=missing");
-        }
-    }
     _controlState = state;
     _hasControlState = true;
     _latestControlSequence = state.sequence;
     _hasControlSequence = true;
+    if (enabledChanged) {
+        logDecision(LogLevel::INFO, state.controlEnabled ? "Temperature control enabled" : "Temperature control disabled",
+                    state.controlEnabled ? "CONTROL_ENABLED" : "CONTROL_DISABLED");
+    }
+    if (targetChanged) {
+        logDecision(LogLevel::INFO, "Target temperature changed", "TARGET_CHANGED");
+    }
     return true;
 }
 
@@ -85,6 +79,27 @@ void TemperatureController::setBeerTemperature(float temperatureC, bool valid, u
     _beerTemperatureReceivedAtMs = receivedAtMs;
 }
 
+void TemperatureController::logDecision(LogLevel level, const char* event, const char* reason) const
+{
+    if (!Log::enabled(level)) return;
+    char current[48] = "unavailable";
+    char target[48] = "unavailable";
+    if (_hasBeerTemperature && _beerTemperatureValid && std::isfinite(_beerTemperatureC)) {
+        std::snprintf(current, sizeof(current), "%.1f°C", _beerTemperatureC);
+    }
+    if (_hasControlState && _controlState.targetTemperatureValid && std::isfinite(_controlState.targetTemperatureC)) {
+        std::snprintf(target, sizeof(target), "%.1f°C", _controlState.targetTemperatureC);
+    }
+    char sequence[11] = "none";
+    if (_hasControlState) {
+        std::snprintf(sequence, sizeof(sequence), "%lu", static_cast<unsigned long>(_controlState.sequence));
+    }
+    Log::format(level, "TemperatureController",
+                "%s, current=%s, target=%s, heating_requested=%s, control_enabled=%s, sequence=%s, reason=%s",
+                event, current, target, _heatingRequested ? "ON" : "OFF",
+                _hasControlState && _controlState.controlEnabled ? "true" : "false", sequence, reason);
+}
+
 void TemperatureController::applyHeating(bool enabled, unsigned long nowMs, const char* reason)
 {
     if (enabled == _heatingRequested) return;
@@ -92,19 +107,19 @@ void TemperatureController::applyHeating(bool enabled, unsigned long nowMs, cons
     if (enabled) _lastHeatingOnMs = nowMs;
     else _lastHeatingOffMs = nowMs;
     _actuator.setHeating(enabled);
-    LOG(INFO, "TemperatureController", "HEATING_REQUEST_CHANGED enabled=%s reason=%s",
-        enabled ? "true" : "false", reason);
+    logDecision(LogLevel::INFO, enabled ? "Heating requested: ON" : "Heating requested: OFF", reason);
 }
 
 void TemperatureController::stopHeating(unsigned long nowMs, const char* reason, bool safety)
 {
+    const bool wasHeating = _heatingRequested;
     applyHeating(false, nowMs, reason);
     if (_lastOffReason == reason || (_lastOffReason && std::strcmp(_lastOffReason, reason) == 0)) return;
     _lastOffReason = reason;
     if (safety) {
-        LOG(WARN, "TemperatureController", "HEATING_SAFETY_INHIBIT reason=%s", reason);
-    } else {
-        LOG(INFO, "TemperatureController", "HEATING_INHIBITED reason=%s", reason);
+        logDecision(LogLevel::WARN, "Heating blocked", reason);
+    } else if (!wasHeating) {
+        logDecision(LogLevel::INFO, "Heating blocked", reason);
     }
 }
 
@@ -112,60 +127,60 @@ void TemperatureController::update(unsigned long nowMs, bool measurementPaused, 
 {
     if (!_begun) {
         _safetyReason = HeatingSafetyReason::NOT_STARTED;
-        stopHeating(nowMs, "not_started", false);
+        stopHeating(nowMs, "NOT_STARTED", false);
         return;
     }
 
     if (!gatewayConnected) {
         setGatewaySession(_connectionGeneration, false);
         _safetyReason = HeatingSafetyReason::GATEWAY_DISCONNECTED;
-        stopHeating(nowMs, "gateway_disconnected", true);
+        stopHeating(nowMs, "GATEWAY_DISCONNECTED", true);
         return;
     }
     if (measurementPaused) {
         _safetyReason = HeatingSafetyReason::MEASUREMENT_PAUSED;
-        stopHeating(nowMs, "measurement_paused", false);
+        stopHeating(nowMs, "MEASUREMENT_INACTIVE", false);
         return;
     }
     if (!_hasControlState) {
         _safetyReason = HeatingSafetyReason::CONTROL_DISABLED;
-        stopHeating(nowMs, "waiting_for_control_state", false);
+        stopHeating(nowMs, "NO_CONTROL_STATE", false);
         return;
     }
     if (nowMs - _controlState.receivedAtMs > _config.temperatureControlStateMaxAgeMs) {
         _safetyReason = HeatingSafetyReason::CONTROL_STATE_STALE;
-        stopHeating(nowMs, "control_state_stale", true);
+        stopHeating(nowMs, "CONTROL_STATE_EXPIRED", true);
         return;
     }
     if (!_controlState.controlEnabled) {
         _safetyReason = HeatingSafetyReason::CONTROL_DISABLED;
-        stopHeating(nowMs, "control_disabled", false);
+        stopHeating(nowMs, "CONTROL_DISABLED", false);
         return;
     }
     if (!_controlState.targetTemperatureValid) {
         _safetyReason = HeatingSafetyReason::TARGET_MISSING;
-        stopHeating(nowMs, "target_missing", true);
+        stopHeating(nowMs, "NO_TARGET", true);
         return;
     }
     if (!std::isfinite(_controlState.targetTemperatureC) ||
         _controlState.targetTemperatureC < -50.0f || _controlState.targetTemperatureC > 100.0f) {
         _safetyReason = HeatingSafetyReason::TARGET_INVALID;
-        stopHeating(nowMs, "target_invalid", true);
+        stopHeating(nowMs, "INVALID_TARGET", true);
         return;
     }
     if (!_hasBeerTemperature) {
         _safetyReason = HeatingSafetyReason::BEER_TEMPERATURE_MISSING;
-        stopHeating(nowMs, "beer_temperature_missing", true);
+        stopHeating(nowMs, "NO_TEMPERATURE", true);
         return;
     }
     if (!_beerTemperatureValid || !std::isfinite(_beerTemperatureC)) {
         _safetyReason = HeatingSafetyReason::BEER_TEMPERATURE_INVALID;
-        stopHeating(nowMs, "beer_temperature_invalid", true);
+        stopHeating(nowMs, "NO_VALID_TEMPERATURE", true);
         return;
     }
     if (nowMs - _beerTemperatureReceivedAtMs > _config.temperatureMeasurementMaxAgeMs) {
         _safetyReason = HeatingSafetyReason::BEER_TEMPERATURE_STALE;
-        stopHeating(nowMs, "beer_temperature_stale", true);
+        stopHeating(nowMs, "TEMPERATURE_STALE", true);
         return;
     }
 
@@ -174,7 +189,7 @@ void TemperatureController::update(unsigned long nowMs, bool measurementPaused, 
 
     // Safety and target reached always win over minimum switching times.
     if (_beerTemperatureC >= target) {
-        stopHeating(nowMs, "target_reached", false);
+        stopHeating(nowMs, "TARGET_REACHED", false);
         _safetyReason = HeatingSafetyReason::NONE;
         return;
     }
@@ -185,19 +200,19 @@ void TemperatureController::update(unsigned long nowMs, bool measurementPaused, 
     if (_heatingRequested) {
         // Stay on in the hysteresis band; minimum-on only limits later starts.
         if (nowMs - _lastHeatingOnMs >= minimumOnMs || _beerTemperatureC < lower) {
-            applyHeating(true, nowMs, "below_hysteresis_threshold");
+            applyHeating(true, nowMs, "AT_OR_BELOW_HEATING_THRESHOLD");
         } else {
-            applyHeating(true, nowMs, "below_hysteresis_threshold");
+            applyHeating(true, nowMs, "AT_OR_BELOW_HEATING_THRESHOLD");
         }
         _safetyReason = HeatingSafetyReason::NONE;
         return;
     }
 
     if (_beerTemperatureC <= lower && nowMs - _lastHeatingOffMs >= minimumOffMs) {
-        applyHeating(true, nowMs, "below_hysteresis_threshold");
+        applyHeating(true, nowMs, "AT_OR_BELOW_HEATING_THRESHOLD");
         _lastOffReason = nullptr;
     } else {
-        stopHeating(nowMs, _beerTemperatureC <= lower ? "minimum_off_time" : "within_hysteresis", false);
+        stopHeating(nowMs, _beerTemperatureC <= lower ? "MINIMUM_OFF_TIME" : "WITHIN_HYSTERESIS", false);
     }
     _safetyReason = HeatingSafetyReason::NONE;
 }

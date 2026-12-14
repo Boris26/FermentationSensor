@@ -49,16 +49,16 @@ Die Log-Ausgabe ist damit eine Diagnose mit begrenzter Pufferung.
 
 ## Temperatur und Kommunikation
 
-`TemperatureController` meldet die Initialisierung, die Übernahme geänderter
-Steuerzustände, Aktivierung und Deaktivierung, Sollwertänderungen und den
-Grund einer inaktiven Heizanforderung. Sicherheitsbedingungen wie
-`control_state_stale`, `beer_temperature_stale` und `gateway_disconnected`
+`TemperatureController` meldet die Initialisierung, Aktivierung und Deaktivierung,
+Sollwertänderungen und `Heating requested: ON/OFF` mit Istwert, Sollwert,
+Freigabe, Sequenz und Grund. Sicherheitsbedingungen wie
+`CONTROL_STATE_EXPIRED`, `TEMPERATURE_STALE` und `GATEWAY_DISCONNECTED`
 sind auf `WARN` sichtbar. Die periodische Aktualisierung einer unveränderten
 Steuerfreigabe löst keine zusätzliche INFO-Meldung aus.
 
 `HeatingActuator` meldet den initialen Zustand und Zustandswechsel als
-`Heating ON` beziehungsweise `Heating OFF` auf `INFO`. Der Zusatz
-`mode=SHADOW physical_heating=false` kennzeichnet die simulierte Ansteuerung.
+`[SHADOW] Heating ON` beziehungsweise `[SHADOW] Heating OFF` auf `INFO`. Der Zusatz
+`physical_heating=false` kennzeichnet die simulierte Ansteuerung.
 WebSocket-Nachrichtenformate, Steuergrenzen, Hysterese, Sicherheits-Timeouts
 und Freigabebedingungen wurden beibehalten.
 
