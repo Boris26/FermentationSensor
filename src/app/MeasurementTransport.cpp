@@ -5,6 +5,7 @@
 #include "network/ServerClient.h"
 #include "network/Log.h"
 #include "sensors/PressureSensor.h"
+#include <cstring>
 
 namespace
 {
@@ -44,9 +45,11 @@ void MeasurementTransport::printBuffered() const
 
 bool MeasurementTransport::bufferTemperature(
     float beer, float ambient,
-    uint32_t measuredAtMs
+    uint32_t measuredAtMs,
+    bool startsNewSegment
 )
 {
+    if (_serverClient.measurementProtocolV2() && _serverClient.assignmentId().isEmpty()) return false;
     const uint32_t previousDroppedCount = _outbox.droppedCount();
     const uint32_t pressureAgeMs = measuredAtMs -
         static_cast<uint32_t>(_pressureSensor.lastSuccessfulMeasurementMs());
@@ -55,7 +58,8 @@ bool MeasurementTransport::bufferTemperature(
         pressureAgeMs <= maxAgeMs;
     if (!_outbox.enqueueTemperature(
         beer, ambient, pressureValid, _pressureSensor.getPressurePa(), measuredAtMs,
-        pressureValid ? maxAgeMs - pressureAgeMs : 0
+        pressureValid ? maxAgeMs - pressureAgeMs : 0,
+        _serverClient.assignmentId().c_str(), startsNewSegment
     )) return false;
     printOverflowIfChanged(previousDroppedCount);
     printBuffered();
@@ -74,7 +78,9 @@ void MeasurementTransport::sendRequestedTemperature(
     float beer,
     bool beerValid,
     float ambient,
-    bool ambientValid
+    bool ambientValid,
+    const char* assignmentId,
+    bool startsNewSegment
 )
 {
     OutboxEntry measurement = {};
@@ -83,6 +89,8 @@ void MeasurementTransport::sendRequestedTemperature(
         return;
     }
     measurement.type = MeasurementType::TEMPERATURE;
+    std::strncpy(measurement.assignmentId, assignmentId, sizeof(measurement.assignmentId) - 1);
+    measurement.startsNewSegment = startsNewSegment;
     measurement.capturedAtMs = static_cast<uint32_t>(millis());
     measurement.payload.temperature = {
         beerValid ? beer : 0.0f,
@@ -119,13 +127,26 @@ void MeasurementTransport::resetRuntimeState()
 void MeasurementTransport::update(bool sequenceReady)
 {
     uint32_t acknowledgedSequence = 0;
-    if (_serverClient.takeMeasurementAcknowledgement(acknowledgedSequence)) {
-        if (_outbox.acknowledge(acknowledgedSequence)) {
+    String acknowledgedAssignment;
+    if (_serverClient.takeMeasurementAcknowledgement(acknowledgedSequence, &acknowledgedAssignment)) {
+        const bool matchingContext = !_serverClient.measurementProtocolV2() ||
+            (!_outbox.empty() && acknowledgedAssignment == String(_outbox.front().assignmentId));
+        if (matchingContext && _outbox.acknowledge(acknowledgedSequence)) {
             LOG(DEBUG, "MeasurementTransport", "MEASUREMENT_ACK,%lu,%u",
                 static_cast<unsigned long>(acknowledgedSequence), static_cast<unsigned>(_outbox.size()));
         } else {
             LOG(DEBUG, "MeasurementTransport", "MEASUREMENT_ACK_IGNORED,%lu", static_cast<unsigned long>(acknowledgedSequence));
         }
+    }
+
+    uint32_t rejectedSequence = 0;
+    String rejectedAssignment, rejectionCode;
+    if (_serverClient.takeMeasurementRejection(rejectedSequence, rejectedAssignment, rejectionCode)) {
+        if (!_outbox.empty() && rejectedSequence == _outbox.front().sequence &&
+            rejectedAssignment == String(_outbox.front().assignmentId)) {
+            _serverClient.recordMeasurementRejection(rejectedSequence, rejectionCode);
+            _outbox.acknowledge(rejectedSequence);
+        } else LOG(WARN, "MeasurementTransport", "MEASUREMENT_REJECT_IGNORED sequence=%lu", static_cast<unsigned long>(rejectedSequence));
     }
 
     const uint32_t droppedWindows = _pressureSensor.droppedBubbleActivityWindowCount();
@@ -142,10 +163,11 @@ void MeasurementTransport::update(bool sequenceReady)
     // Apply backpressure instead of evicting an outbox entry for each window.
     // The aggregator retains ownership until enqueue has actually succeeded.
     while (sequenceReady && !_outbox.full() &&
+           (!_serverClient.measurementProtocolV2() || !_serverClient.assignmentId().isEmpty()) &&
            _pressureSensor.hasCompletedBubbleActivityWindow()) {
         const uint32_t previousDroppedCount = _outbox.droppedCount();
         if (_outbox.enqueueBubbleActivity(
-            _pressureSensor.completedBubbleActivityWindow()
+            _pressureSensor.completedBubbleActivityWindow(), _serverClient.assignmentId().c_str()
         )) {
             _pressureSensor.acknowledgeCompletedBubbleActivityWindow();
             printOverflowIfChanged(previousDroppedCount);

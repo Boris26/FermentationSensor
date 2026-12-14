@@ -149,7 +149,8 @@ class MeasurementOutboxTests(unittest.TestCase):
                 wrapped.capturedAtMs = UINT32_MAX - 999;
                 assert(wrapped.ageSeconds(1000) == 2);
 
-                assert(sizeof(OutboxEntry) == 32);
+                // Fixed context adds 24 bytes including alignment, still no heap.
+                assert(sizeof(OutboxEntry) == 56);
                 return 0;
             }
         """))

@@ -48,6 +48,7 @@ void PressureSensor::applyConfig(const SensorConfig& config)
 
 void PressureSensor::begin()
 {
+    _lastInitializeMs = millis();
     LOG(DEBUG, "PressureSensor", "PressureSensor: initializing...");
 
     _readAttempted = false;
@@ -67,14 +68,28 @@ void PressureSensor::begin()
     }
 
     _available = true;
+    _initializeRetryMs = 1000;
     _lastReadError = Lwlp5000ReadError::NONE;
 
     LOG(DEBUG, "PressureSensor", "PressureSensor: ready.");
 }
 
+void PressureSensor::updateAvailability()
+{
+    if (_available || millis() - _lastInitializeMs < _initializeRetryMs) return;
+    begin();
+    if (!_available) {
+        _initializeRetryMs = _initializeRetryMs < 15000 ? _initializeRetryMs * 2 : 30000;
+    } else {
+        LOG(INFO, "PressureSensor", "PRESSURE_INITIALIZATION_RECOVERED");
+        if (_sessionRunning) onSessionRunning();
+    }
+}
+
 
 void PressureSensor::update()
 {
+    updateAvailability();
     if (!_available)
     {
         return;
@@ -92,6 +107,10 @@ void PressureSensor::update()
 
     _lastReadMs = now;
 
+    if (_measurementValid && now - _lastSuccessfulMeasurementMs > measurementMaxAgeMs()) {
+        _bubbleDetector.onInvalidSample(now);
+    }
+
     const Lwlp5000Sample sample = _driver.read();
     const bool recovered = _readAttempted && !_lastReadValid && sample.valid;
     const bool newFailure = !_readAttempted || _lastReadValid || _lastReadError != sample.error;
@@ -101,6 +120,7 @@ void PressureSensor::update()
     _lastReadError = sample.error;
 
     if (!sample.valid) {
+        _bubbleDetector.onInvalidSample(now);
         if (newFailure) {
             LOG(ERROR, "PressureSensor", "PRESSURE_READ_FAILED reason=%s", pressureReadErrorName(sample.error));
         }
@@ -176,6 +196,7 @@ void PressureSensor::update()
 
 void PressureSensor::onSessionRunning()
 {
+    _sessionRunning = true;
     _measurementValid = false;
     if (_available) {
         const unsigned long now = millis();
@@ -186,6 +207,7 @@ void PressureSensor::onSessionRunning()
 
 void PressureSensor::onSessionPaused()
 {
+    _sessionRunning = false;
     _measurementValid = false;
     if (_available) {
         const unsigned long now = millis();
@@ -196,6 +218,7 @@ void PressureSensor::onSessionPaused()
 
 void PressureSensor::onSessionStopped()
 {
+    _sessionRunning = false;
     if (_bubbleActivityAggregator.isActive() || _bubbleActivityAggregator.hasCompletedWindow()) {
         LOG(WARN, "BubbleDetector", "BUBBLE_WINDOWS_DISCARDED reason=session_reset completed=%u partial=%d",
             static_cast<unsigned>(_bubbleActivityAggregator.completedWindowCount()), _bubbleActivityAggregator.isActive());

@@ -261,7 +261,12 @@ String statusJson(const MeasurementSession& session, const ServerClient& gateway
     s += "\"},\"wifi\":{\"rssi\":"; s += String(WiFi.RSSI());
     s += "},\"gateway\":{\"connected\":"; s += gateway.isConnected() ? "true" : "false";
     s += ",\"registered\":"; s += gateway.isRegistered() ? "true" : "false";
-    s += ",\"beerId\":\""; s += jsonEscape(gateway.finishedBeerId()); s += "\"}";
+    s += ",\"beerId\":\""; s += jsonEscape(gateway.finishedBeerId());
+    s += "\",\"assignmentId\":\""; s += jsonEscape(gateway.assignmentId());
+    s += "\",\"measurementProtocol\":"; s += gateway.measurementProtocolV2() ? "2" : "1";
+    s += ",\"rejectedMeasurementCount\":"; s += String(gateway.rejectedMeasurementCount());
+    s += ",\"lastRejectedSequence\":"; s += String(gateway.lastRejectedSequence());
+    s += ",\"lastRejectionCode\":\""; s += jsonEscape(gateway.lastRejectionCode()); s += "\"}";
 
     s += ",\"temperature\":{\"attempted\":"; s += temperatureAttempted ? "true" : "false";
     s += ",\"ready\":"; s += temperatureReady ? "true" : "false";

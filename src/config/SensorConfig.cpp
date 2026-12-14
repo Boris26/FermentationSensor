@@ -45,7 +45,7 @@ bool SensorConfig::validate(const char*& error) const
     REQUIRE(maxDurationMs >= minDurationMs && maxDurationMs <= 300000, "maxDurationMs must be >= minDurationMs and <= 300000");
     REQUIRE(refractoryMs <= 60000, "refractoryMs must be 0..60000");
     REQUIRE(std::isfinite(baselineTrackingAlpha) && baselineTrackingAlpha > 0 && baselineTrackingAlpha < 1, "baselineTrackingAlpha must be finite and between 0 and 1");
-    REQUIRE(bubbleActivityWindowMs > 0 && bubbleActivityWindowMs <= 3600000, "windowMs must be 1..3600000");
+    REQUIRE(bubbleActivityWindowMs >= 1000 && bubbleActivityWindowMs <= 3600000 && bubbleActivityWindowMs % 1000 == 0, "windowMs must be whole seconds from 1000..3600000");
     REQUIRE(std::isfinite(temperatureSendDeltaC) && temperatureSendDeltaC > 0 && temperatureSendDeltaC <= 50, "sendDeltaC must be finite and 0..50");
     REQUIRE(logLevel <= LogLevel::ERROR, "invalid log level");
     REQUIRE(remoteLoggingUrl[0] != '\0', "remoteLoggingUrl must not be empty");

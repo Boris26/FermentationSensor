@@ -1,4 +1,5 @@
 #pragma once
+#include <stdint.h>
 
 
 class TemperatureTransmissionPolicy
@@ -10,12 +11,14 @@ public:
 
     bool shouldSend(
         float beerTemperature,
-        float ambientTemperature
+        float ambientTemperature,
+        uint32_t nowMs = 0
     ) const;
 
     void recordQueuedMeasurement(
         float beerTemperature,
-        float ambientTemperature
+        float ambientTemperature,
+        uint32_t nowMs = 0
     );
 
     void requestCurrentMeasurement();
@@ -29,4 +32,5 @@ private:
     float _lastQueuedAmbientTemperature = 0.0f;
     bool _hasQueuedMeasurement = false;
     bool _currentMeasurementRequested = false;
+    uint32_t _lastQueuedAtMs = 0;
 };

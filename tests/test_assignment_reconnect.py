@@ -67,6 +67,14 @@ struct DeviceIdentity { String getDeviceId() const { return "device"; } };
 struct Frame { std::string beer, payload; };
 class ServerClient {
 public:
+    bool _measurementProtocolV2=false, _hasMeasurementRejection=false;
+    String _assignmentId, _pendingAssignmentId, _measurementAcknowledgementAssignmentId;
+    String _pendingTemperatureRequestAssignmentId, _measurementRejectionAssignmentId, _measurementRejectionCode;
+    uint32_t _measurementRejectionSequence=0, _rejectedMeasurementCount=0, _lastRejectedSequence=0;
+    String _lastRejectionCode;
+    bool measurementProtocolV2() const { return _measurementProtocolV2; }
+    const String& assignmentId() const { return _assignmentId; }
+    static bool isSafeAssignmentId(const String&);
     static constexpr size_t MAX_WEBSOCKET_MESSAGE_SIZE = 256;
     DeviceIdentity _deviceIdentity;
     bool _connected=true,_registered=false,_registrationEstablished=false;
@@ -87,10 +95,10 @@ public:
     bool takeRegistrationEstablished();
     bool takeStopMeasurementRequest();
     bool sendStopMeasurementAck();
-    bool takeMeasurementAssignment(String&,bool&);
-    bool assignFinishedBeerContext(const String&);
-    bool sendAssignMeasurementAck(const String&);
-    void queueMeasurementAssignment(const String&,bool);
+    bool takeMeasurementAssignment(String&,bool&,String* = nullptr);
+    bool assignFinishedBeerContext(const String&,const String& = "");
+    bool sendAssignMeasurementAck(const String&,const String& = "");
+    void queueMeasurementAssignment(const String&,bool,const String& = "");
     void clearFinishedBeerContext();
     void handleMessage(const String&);
     void logInvalidMessage(const char*);
@@ -99,7 +107,9 @@ public:
     static bool isSafeFinishedBeerId(const String&);
     bool sendMeasurement(const OutboxEntry&,uint32_t,const String& = "");
     bool sendMeasurementState(MeasurementState);
-    bool takeMeasurementAcknowledgement(uint32_t&);
+    bool takeMeasurementAcknowledgement(uint32_t&,String* = nullptr);
+    bool takeMeasurementRejection(uint32_t&,String&,String&);
+    void recordMeasurementRejection(uint32_t,const String&);
     bool sendTemperatureRequestSupport() { ++support; return true; }
     bool sendTextMessage(const String& message,const char*,bool=false) {
         frames.push_back({_finishedBeerId.c_str(),message.c_str()}); return true;
@@ -144,7 +154,7 @@ public:
     void handleRegistrationEstablished();
     void handleStopMeasurementRequests();
     void handleMeasurementAssignments();
-    void applyMeasurementAssignment(const String&);
+    void applyMeasurementAssignment(const String&,const String& = "");
     void resetSessionRuntime(bool);
     bool publishMeasurementState(MeasurementState,bool=false);
 };
@@ -160,7 +170,7 @@ int main(int argc,char** argv) {
     assert(argc==2); std::string scenario=argv[1];
     PressureSensor pressure; pressure.begin();
     SensorConfig config=SensorConfig::defaults(); config.eventDiagnosticsEnabled=false;
-    config.calibrationMs=200; config.bubbleActivityWindowMs=100;
+    config.calibrationMs=200; config.bubbleActivityWindowMs=1000;
     pressure.applyConfig(config);
     MeasurementSession session; session.begin();
     Sequences sequences;
@@ -224,7 +234,7 @@ int main(int argc,char** argv) {
         assert(!client.sendMeasurement(outbox.front(),nowMs)); return 0;
     }
     // Real pressure calibration, then leave completed bubble windows outside the outbox.
-    for(int i=0;i<4;++i) { nowMs+=100; pressure.update(); }
+    for(int i=0;i<14;++i) { nowMs+=100; pressure.update(); }
     assert(pressure.hasCompletedBubbleActivityWindow());
     if(scenario=="filled-outbox") {
         while(!outbox.full()) assert(transport.bufferTemperature(20,18,nowMs));

@@ -19,6 +19,7 @@ void PressureBubbleDetector::resetSession()
     _mode = Mode::UNCALIBRATED;
     _detectionState = DetectionState::IDLE;
     _paused = true;
+    _requiresRelease = false;
     _totalBubbleCount = 0;
     _calibrationStartedAtMs = 0;
     _pausedAtMs = 0;
@@ -38,10 +39,12 @@ void PressureBubbleDetector::onRunning(unsigned long nowMs)
 {
     if (_paused && _mode == Mode::CALIBRATING) {
         _calibrationStartedAtMs += nowMs - _pausedAtMs;
+        _lastCalibrationObservationMs = nowMs;
     }
     _paused = false;
     _detectionState = DetectionState::IDLE;
     if (_mode == Mode::UNCALIBRATED) beginCalibration(nowMs);
+    else if (_mode == Mode::MONITORING) _requiresRelease = true;
 }
 
 void PressureBubbleDetector::onPaused(unsigned long nowMs)
@@ -51,16 +54,40 @@ void PressureBubbleDetector::onPaused(unsigned long nowMs)
     _detectionState = DetectionState::IDLE;
 }
 
+void PressureBubbleDetector::onInvalidSample(unsigned long nowMs)
+{
+    // A pulse interrupted by missing observations is not a fully observed event.
+    _detectionState = DetectionState::IDLE;
+    _requiresRelease = true;
+    if (!_paused && _mode == Mode::CALIBRATING) {
+        _calibrationStartedAtMs += nowMs - _lastCalibrationObservationMs;
+        _lastCalibrationObservationMs = nowMs;
+        _calibrationObservationValid = false;
+    }
+}
+
 bool PressureBubbleDetector::processSample(unsigned long nowMs, float pressurePa)
 {
     if (_paused) return false;
+    if (_mode == Mode::UNCALIBRATED) beginCalibration(nowMs);
 
     if (_mode == Mode::CALIBRATING) {
+        if (!_calibrationObservationValid) _calibrationStartedAtMs += nowMs - _lastCalibrationObservationMs;
+        _lastCalibrationObservationMs = nowMs;
+        _calibrationObservationValid = true;
         if (nowMs - _calibrationStartedAtMs < _config.calibrationMs) {
             addCalibrationSample(pressurePa);
             return false;
         }
+        // The first recovered sample must begin a real observed calibration,
+        // never finish an empty timer and leave the detector stuck uncalibrated.
+        if (_calibrationBlockCount == 0 && _blockSampleCount == 0) {
+            beginCalibration(nowMs);
+            addCalibrationSample(pressurePa);
+            return false;
+        }
         finishCalibration();
+        _requiresRelease = pressurePa - _baselinePa > _releaseDeltaPa;
         return false;
     }
 
@@ -72,6 +99,10 @@ bool PressureBubbleDetector::processSample(unsigned long nowMs, float pressurePa
     }
 
     const float deltaPa = pressurePa - _baselinePa;
+    if (_requiresRelease) {
+        if (deltaPa <= _releaseDeltaPa) _requiresRelease = false;
+        return false;
+    }
     if (_detectionState == DetectionState::IDLE) {
         if (deltaPa >= _triggerDeltaPa) {
             _detectionState = DetectionState::ACTIVE;
@@ -86,6 +117,7 @@ bool PressureBubbleDetector::processSample(unsigned long nowMs, float pressurePa
     if (deltaPa > _peakDeltaPa) _peakDeltaPa = deltaPa;
     const unsigned long durationMs = nowMs - _bubbleStartedAtMs;
     if (durationMs > _config.maximumDurationMs) {
+        _requiresRelease = true;
         enterRefractory(nowMs);
         return false;
     }
@@ -108,6 +140,8 @@ void PressureBubbleDetector::beginCalibration(unsigned long nowMs)
 {
     clearCalibrationData();
     _calibrationStartedAtMs = nowMs;
+    _lastCalibrationObservationMs = nowMs;
+    _calibrationObservationValid = false;
     _mode = Mode::CALIBRATING;
     _totalBubbleCount = 0;
     _lastBubbleEvent = BubbleEvent();

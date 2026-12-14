@@ -18,7 +18,7 @@ STUBS.update({
 #include "sensors/BubbleActivityAggregator.h"
 class PressureSensor {
 public:
-    void begin() {} void update() {} void onSessionRunning() {}
+    void begin() {} void update() {} void updateAvailability() {} void onSessionRunning() {}
     void onSessionPaused() {} void onSessionStopped() {}
     bool hasFreshMeasurement(unsigned long) const { return false; }
     unsigned long lastSuccessfulMeasurementMs() const { return 0; }
@@ -60,6 +60,14 @@ class TemperatureController { public: void clearControlState() {} };
 struct SentMeasurement { OutboxEntry entry; String requestId, beerId; };
 class ServerClient {
 public:
+    bool _measurementProtocolV2=false;
+    String _assignmentId;
+    bool measurementProtocolV2() const { return _measurementProtocolV2; }
+    const String& assignmentId() const { return _assignmentId; }
+    bool takeMeasurementRejection(uint32_t&,String&,String&) { return false; }
+    void recordMeasurementRejection(uint32_t,const String&) {}
+    uint32_t generation=1;
+    uint32_t connectionGeneration() const { return generation; }
     String beerId="A", request, assignment;
     bool assignmentPending=false;
     unsigned stops=0, stopAcks=0, errors=0;
@@ -67,27 +75,28 @@ public:
     bool isConnected() const { return true; }
     bool isRegistered() const { return true; }
     const String& finishedBeerId() const { return beerId; }
-    bool assignFinishedBeerContext(const String& id) { beerId=id; return true; }
+    bool assignFinishedBeerContext(const String& id,const String& = "") { beerId=id; return true; }
     void clearFinishedBeerContext() { beerId=""; }
     bool takeStopMeasurementRequest() { if (!stops) return false; --stops; return true; }
     bool sendStopMeasurementAck() { ++stopAcks; return true; }
-    bool takeMeasurementAssignment(String& id,bool& ack) {
+    bool takeMeasurementAssignment(String& id,bool& ack,String* = nullptr) {
         if(!assignmentPending) return false;
         assignmentPending=false; id=assignment; ack=false; return true;
     }
-    bool sendAssignMeasurementAck(const String&) { return true; }
+    bool sendAssignMeasurementAck(const String&,const String& = "") { return true; }
     bool takeRegistrationEstablished() { return false; }
     bool sendMeasurementState(MeasurementState) { return true; }
     bool sendTemperatureRequestSupport() { return true; }
-    bool takeTemperatureRequest(String& id) {
+    bool takeTemperatureRequest(String& id,String* revision = nullptr) {
         if(request.isEmpty()) return false;
+        if(revision) *revision=_assignmentId;
         id=request; request=""; return true;
     }
     void sendTemperatureRequestError(const String&,const char*) { ++errors; }
     bool sendMeasurement(const OutboxEntry& entry,uint32_t,const String& id="") {
         sent.push_back({entry,id,beerId}); return true;
     }
-    bool takeMeasurementAcknowledgement(uint32_t&) { return false; }
+    bool takeMeasurementAcknowledgement(uint32_t&,String* = nullptr) { return false; }
 };
 ''',
 })
@@ -174,6 +183,36 @@ int main(int argc,char** argv) {
         assert(!f.temperature.isSessionMeasurementReady() && f.outbox.empty()); return 0;
     }
     f.boot(base);
+    if(scenario=="request-captured-context" || scenario=="request-socket-generation") {
+        f.server._measurementProtocolV2=true; f.server._assignmentId="1";
+        nextBeer=22; f.demand();
+        if(scenario=="request-socket-generation") ++f.server.generation;
+        else f.server._assignmentId="2";
+        f.finish();
+        if(scenario=="request-socket-generation") assert(f.server.sent.empty());
+        else {
+            f.assertReply();
+            assert(std::string(f.server.sent[0].entry.assignmentId)=="1");
+            assert(f.server.sent[0].entry.startsNewSegment); // isolated IDLE probe
+        }
+        return 0;
+    }
+    if(scenario=="request-keeps-session-marker") {
+        f.server._measurementProtocolV2=true; f.server._assignmentId="1";
+        nextBeer=22; f.demand(); f.start(); f.finish(); f.assertReply();
+        assert(!f.server.sent[0].entry.startsNewSegment); // result in RUNNING
+        f.update(); f.finish();
+        assert(f.outbox.size()==1 && f.outbox.front().startsNewSegment);
+        return 0;
+    }
+    if(scenario=="constant-resume-first-pair") {
+        f.initial(2000); assert(f.outbox.front().startsNewSegment);
+        f.press(); assert(f.session.isPaused()); nowMs+=10;
+        f.start(); f.update(); f.finish();
+        assert(f.outbox.size()==2 && f.outbox.back().startsNewSegment);
+        assert(f.outbox.back().payload.temperature.beerTemperature==20);
+        return 0;
+    }
     if(scenario=="partial-before-recovery") {
         nowMs=base+6000; corruptBeer=true; f.demand(); f.finish();
         assert(f.server.errors==0 && f.server.sent.size()==1);
@@ -373,6 +412,8 @@ for scenario in (
     'boot-health-survives', 'refresh-health-survives', 'reset-health-survives',
     'initial-during-demand', 'pending-demand-during-initial',
     'partial-before-recovery', 'expired-request-new-id',
+    'request-captured-context', 'request-socket-generation', 'request-keeps-session-marker',
+    'constant-resume-first-pair',
 ):
     add_scenario(scenario)
 

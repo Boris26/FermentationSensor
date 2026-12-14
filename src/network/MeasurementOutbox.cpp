@@ -1,4 +1,5 @@
 #include "network/MeasurementOutbox.h"
+#include <cstring>
 
 uint32_t OutboxEntry::ageSeconds(uint32_t nowMs) const
 {
@@ -32,7 +33,9 @@ bool MeasurementOutbox::enqueueTemperature(
     bool pressureAvailable,
     float pressurePa,
     uint32_t measuredAtMs,
-    uint32_t pressureValidForMs
+    uint32_t pressureValidForMs,
+    const char* assignmentId,
+    bool startsNewSegment
 )
 {
     OutboxEntry entry = {};
@@ -45,16 +48,18 @@ bool MeasurementOutbox::enqueueTemperature(
     entry.payload.temperature.beerTemperatureValid = true;
     entry.payload.temperature.ambientTemperatureValid = true;
     entry.payload.temperature.pressureValidForMs = pressureValidForMs;
+    std::strncpy(entry.assignmentId, assignmentId, sizeof(entry.assignmentId) - 1);
+    entry.startsNewSegment = startsNewSegment;
     return enqueue(entry);
 }
 
 bool MeasurementOutbox::enqueueBubbleActivity(
-    const BubbleActivityWindow& window
+    const BubbleActivityWindow& window, const char* assignmentId
 )
 {
     // A window without a pressure sample has no meaningful average and must not
     // be represented as a measured 0 Pa value.
-    if (window.pressureSampleCount == 0) return false;
+    if (window.pressureSampleCount == 0 || window.durationMs < 1000 || window.durationMs % 1000 != 0) return false;
 
     OutboxEntry entry = {};
     entry.type = MeasurementType::BUBBLE_ACTIVITY;
@@ -64,6 +69,8 @@ bool MeasurementOutbox::enqueueBubbleActivity(
         static_cast<uint32_t>(window.durationMs / 1000UL);
     entry.payload.bubbleActivity.averagePressureDeltaPa =
         window.averagePressureDeltaPa;
+    std::strncpy(entry.assignmentId, assignmentId, sizeof(entry.assignmentId) - 1);
+    entry.startsNewSegment = window.startsNewSegment;
     return enqueue(entry);
 }
 

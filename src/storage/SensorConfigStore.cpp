@@ -1,4 +1,5 @@
 #include "storage/SensorConfigStore.h"
+#include "network/Log.h"
 #include <cstring>
 
 namespace {
@@ -25,6 +26,18 @@ struct LegacyV1 {
     char remoteLoggingUrl[192];
 };
 struct LegacyRecord { uint32_t magic; uint16_t version; uint16_t size; LegacyV1 config; };
+
+void normalizeStoredWindow(SensorConfig& config)
+{
+    const uint32_t previous = config.bubbleActivityWindowMs;
+    // Older releases allowed fractional seconds. Preserve every other field,
+    // and leave current NVS records untouched until an explicit config save.
+    if (previous > 0 && previous <= 3600000 && previous % 1000 != 0) {
+        config.bubbleActivityWindowMs = ((previous + 999U) / 1000U) * 1000U;
+        LOG(WARN, "Configuration", "STORED_WINDOW_NORMALIZED old_ms=%lu runtime_ms=%lu",
+            static_cast<unsigned long>(previous), static_cast<unsigned long>(config.bubbleActivityWindowMs));
+    }
+}
 }
 
 bool SensorConfigStore::load(SensorConfig& config, bool& found)
@@ -53,6 +66,7 @@ bool SensorConfigStore::load(SensorConfig& config, bool& found)
             migrated.logLevel = legacy.config.extendedRemoteLogging ? LogLevel::DEBUG : LogLevel::INFO;
             std::memcpy(migrated.remoteLoggingUrl, legacy.config.remoteLoggingUrl, sizeof(migrated.remoteLoggingUrl));
             const char* error = nullptr;
+            normalizeStoredWindow(migrated);
             if (!migrated.validate(error)) return false;
             config = migrated;
             return saveAndVerify(config);
@@ -71,6 +85,7 @@ bool SensorConfigStore::load(SensorConfig& config, bool& found)
     } else if (record.version != SensorConfig::VERSION) {
         return false;
     }
+    normalizeStoredWindow(record.config);
     if (!record.config.validate(error)) return false;
     config = record.config;
     return true;

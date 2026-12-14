@@ -14,7 +14,7 @@ class MeasurementAssignmentTests(unittest.TestCase):
         self.assertIn('type.stringEquals("ASSIGN_MEASUREMENT")', CLIENT)
         self.assertIn('root.member("beerId").copyString', CLIENT)
         self.assertIn('"ASSIGN_MEASUREMENT_ACK\\\",\\\"beerId\\\":\\\""', CLIENT)
-        self.assertIn("sendAssignMeasurementAck(beerId)", COORDINATOR)
+        self.assertIn("sendAssignMeasurementAck(beerId, assignmentId)", COORDINATOR)
 
     def test_assignment_id_validation_is_retained(self):
         self.assertIn("isSafeFinishedBeerId", CLIENT_HEADER)
@@ -29,10 +29,10 @@ class MeasurementAssignmentTests(unittest.TestCase):
             "void SensorSessionCoordinator::resetSessionRuntime(bool clearAssignment)"
         )]
         self.assertNotIn("unchangedIdleAssignment", assignment)
-        self.assertIn("if (_serverClient.finishedBeerId() == beerId) return;", assignment)
-        self.assertIn("applyMeasurementAssignment(beerId)", assignment)
+        self.assertIn("if (_serverClient.finishedBeerId() == beerId && _serverClient.assignmentId() == assignmentId) return;", assignment)
+        self.assertIn("applyMeasurementAssignment(beerId, assignmentId)", assignment)
         self.assertIn("resetSessionRuntime(true);", assignment)
-        self.assertIn("assignFinishedBeerContext(beerId)", assignment)
+        self.assertIn("assignFinishedBeerContext(beerId, assignmentId)", assignment)
 
     def test_stop_and_reassignment_share_complete_runtime_reset(self):
         reset = COORDINATOR[COORDINATOR.index(
@@ -68,7 +68,7 @@ class MeasurementAssignmentTests(unittest.TestCase):
         self.assertIn('root.member("beerId")', registration)
         self.assertIn('assignment.exists()', registration)
         self.assertIn('assignment.copyString', registration)
-        self.assertIn("queueMeasurementAssignment(finishedBeerId, false)", registration)
+        self.assertIn("queueMeasurementAssignment(finishedBeerId, false, String(revision))", registration)
         self.assertNotIn("assignFinishedBeerContext(finishedBeerId)", registration)
         self.assertIn("_registered = true;", registration)
 

@@ -91,7 +91,8 @@ void SensorSessionCoordinator::queueTemperatureIfEligible(
     if (forceInitialMeasurement && !_temperatureSensor.isSessionMeasurementReady()) return;
     if (!forceInitialMeasurement && !_temperaturePolicy.shouldSend(
             measurement.beer.celsius,
-            measurement.ambient.celsius
+            measurement.ambient.celsius,
+            static_cast<uint32_t>(millis())
         )) return;
 
     const float beer = measurement.beer.celsius;
@@ -100,9 +101,9 @@ void SensorSessionCoordinator::queueTemperatureIfEligible(
         _temperaturePolicy.isCurrentMeasurementRequested() &&
         _transport.lastTemperatureIsEquivalent(beer, ambient);
     if (equivalentReconnectSnapshot || _transport.bufferTemperature(
-        beer, ambient, static_cast<uint32_t>(millis())
+        beer, ambient, static_cast<uint32_t>(millis()), forceInitialMeasurement
     )) {
-        _temperaturePolicy.recordQueuedMeasurement(beer, ambient);
+        _temperaturePolicy.recordQueuedMeasurement(beer, ambient, static_cast<uint32_t>(millis()));
         if (forceInitialMeasurement) _temperatureSensor.acknowledgeSessionMeasurement();
         _initialMeasurementPending = false;
     }
@@ -110,6 +111,7 @@ void SensorSessionCoordinator::queueTemperatureIfEligible(
 
 void SensorSessionCoordinator::updateMeasurements(bool sequenceReady)
 {
+    _pressureSensor.updateAvailability();
     handleStopMeasurementRequests();
     // Reconcile before capturing or replying with any measurements on the new
     // socket, including registrations carrying a changed/removed assignment.
@@ -142,7 +144,8 @@ void SensorSessionCoordinator::updateMeasurements(bool sequenceReady)
             _transport.sendRequestedTemperature(
                 _temperatureRequestId,
                 completed.beer.celsius, beerValid,
-                completed.ambient.celsius, ambientValid
+                completed.ambient.celsius, ambientValid,
+                _temperatureRequestAssignmentId.c_str(), !_session.isRunning()
             );
         } else {
             _serverClient.sendTemperatureRequestError(_temperatureRequestId, "TEMPERATURE_READ_FAILED");
@@ -157,7 +160,8 @@ void SensorSessionCoordinator::updateMeasurements(bool sequenceReady)
 void SensorSessionCoordinator::handleTemperatureRequest(bool sequenceReady)
 {
     if (!_temperatureRequestId.isEmpty()) {
-        const bool connected = _serverClient.isConnected() && _serverClient.isRegistered();
+        const bool connected = _serverClient.isConnected() && _serverClient.isRegistered() &&
+            _serverClient.connectionGeneration() == _temperatureRequestGeneration;
         const bool expired = static_cast<uint32_t>(static_cast<uint32_t>(millis()) -
             _temperatureRequestedAtMs) >= TEMPERATURE_REQUEST_LIFETIME_MS;
         if (!connected || expired) {
@@ -171,13 +175,16 @@ void SensorSessionCoordinator::handleTemperatureRequest(bool sequenceReady)
         }
     }
     String requestId;
-    if (!_serverClient.takeTemperatureRequest(requestId)) return;
+    String assignmentId;
+    if (!_serverClient.takeTemperatureRequest(requestId, &assignmentId)) return;
     if (!sequenceReady) {
         _serverClient.sendTemperatureRequestError(requestId, "MEASUREMENT_UNAVAILABLE");
     } else if (!_temperatureRequestId.isEmpty()) {
         _serverClient.sendTemperatureRequestError(requestId, "SENSOR_BUSY");
     } else {
         _temperatureRequestId = requestId;
+        _temperatureRequestAssignmentId = assignmentId;
+        _temperatureRequestGeneration = _serverClient.connectionGeneration();
         _temperatureRequestedAtMs = static_cast<uint32_t>(millis());
     }
 }
@@ -247,21 +254,23 @@ void SensorSessionCoordinator::handleStopMeasurementRequests()
 void SensorSessionCoordinator::handleMeasurementAssignments()
 {
     String beerId;
+    String assignmentId;
     bool acknowledgementRequired = false;
-    while (_serverClient.takeMeasurementAssignment(beerId, acknowledgementRequired)) {
-        applyMeasurementAssignment(beerId);
-        if (acknowledgementRequired) _serverClient.sendAssignMeasurementAck(beerId);
+    while (_serverClient.takeMeasurementAssignment(beerId, acknowledgementRequired, &assignmentId)) {
+        applyMeasurementAssignment(beerId, assignmentId);
+        if (acknowledgementRequired) _serverClient.sendAssignMeasurementAck(beerId, assignmentId);
     }
 }
 
-void SensorSessionCoordinator::applyMeasurementAssignment(const String& beerId)
+void SensorSessionCoordinator::applyMeasurementAssignment(const String& beerId, const String& assignmentId)
 {
-    if (_serverClient.finishedBeerId() == beerId) return;
-    LOG(INFO, "MeasurementSession", "MEASUREMENT_ASSIGNMENT_CHANGED from=%s to=%s",
-        _serverClient.finishedBeerId().c_str(), beerId.c_str());
+    if (_serverClient.finishedBeerId() == beerId && _serverClient.assignmentId() == assignmentId) return;
+    LOG(INFO, "MeasurementSession", "MEASUREMENT_ASSIGNMENT_CHANGED from=%s revision=%s to=%s revision=%s",
+        _serverClient.finishedBeerId().c_str(), _serverClient.assignmentId().c_str(),
+        beerId.c_str(), assignmentId.c_str());
     // One existing reset path for both ASSIGN and registration reconciliation.
     resetSessionRuntime(true);
-    if (!beerId.isEmpty()) _serverClient.assignFinishedBeerContext(beerId);
+    if (!beerId.isEmpty()) _serverClient.assignFinishedBeerContext(beerId, assignmentId);
 }
 
 void SensorSessionCoordinator::resetSessionRuntime(bool clearAssignment)

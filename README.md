@@ -25,10 +25,10 @@ Nano ESP32 sind dies:
 | Funktion | Nano-Pin | ESP32-S3 GPIO | Hinweise |
 |---|---:|---:|---|
 | DS18B20 OneWire | D2 | GPIO5 | externer 4,7-kΩ Pull-up nach 3,3 V |
-| Measurement/Pause Button | D3 | GPIO6 | Eingang mit internem Pull-up, Taster nach GND |
+| Measurement/Pause Button | D6 | GPIO9 | Eingang mit internem Pull-up, Taster nach GND |
 | Status LED | D4 | GPIO7 | externer Vorwiderstand |
 | Sensor Error LED | D5 | GPIO8 | externer Vorwiderstand |
-| Session LED | D6 | GPIO9 | externer Vorwiderstand |
+| Session LED | D3 | GPIO6 | externer Vorwiderstand |
 | LWLP5000 SDA | A4/SDA | GPIO11 | Standard-`Wire`-Bus, 3,3 V |
 | LWLP5000 SCL | A5/SCL | GPIO12 | Standard-`Wire`-Bus, 3,3 V |
 
@@ -36,7 +36,11 @@ Die Belegung meidet die nativen USB-Leitungen GPIO19/GPIO20 sowie die Strapping-
 
 ## Sensoren und Bedienung
 
-Zwei DS18B20 werden asynchron ausgelesen und anhand ihrer persistenten IDs den Rollen `Ambient` und `Beer` zugeordnet. Der LWLP5000 läuft am Standard-I2C-Bus; Kalibrierung, Baseline, Rauschfilter, Bubble-Erkennung und Messfenster bleiben unverändert. Der Taster wechselt `RUNNING -> PAUSED -> RUNNING`. Der `StatusController` bleibt der zentrale Writer für die fachlichen LED-Zustände und stellt nach einem temporären Sensorfehler den vorherigen Zustand wieder her.
+Die Pin-Tabelle beschreibt den aktuellen Quellcode. Frühere Dokumentation und
+Hosttests vertauschten D3/D6. Die physische Verdrahtung bleibt bis zum Hardwareabgleich
+unbestätigt; diese Korrektur verändert keine Firmware-Pins.
+
+Zwei DS18B20 werden asynchron ausgelesen und anhand ihrer persistenten IDs den Rollen `Ambient` und `Beer` zugeordnet. Der LWLP5000 läuft am Standard-I2C-Bus; die Standardparameter für Kalibrierung, Baseline, Rauschfilter, Bubble-Erkennung und Messfenster bleiben unverändert. Recovery und Pulsgrenzen werden unten beschrieben. Der Taster wechselt `RUNNING -> PAUSED -> RUNNING`. Der `StatusController` bleibt der zentrale Writer für die fachlichen LED-Zustände und stellt nach einem temporären Sensorfehler den vorherigen Zustand wieder her.
 
 Bekannte DS18B20 werden direkt über ihre validierte ROM-Adresse angesprochen. `TemperatureSensor` besitzt den OneWire-Bus exklusiv; HTTP liest ausschließlich gespeicherte Diagnosen. Jede Rolle erhält eine eigene asynchrone Konvertierung mit mindestens 750 ms Wartezeit (beide zusammen etwa 1,5 s). Der Treiber verlangt separate Versorgung und prüft Konvertierungsstart/-abschluss sowie Scratchpad-CRC. Parasitäre Versorgung wird als Fehler gemeldet. Messwerte, Zeitstempel und Fehlerhistorie werden pro Rolle geführt; ein ungültiger oder veralteter Bierwert sperrt die Heizungsregelung. Discovery erfolgt begrenzt und getrennt von Messungen; ungültige oder doppelte persistierte Zuordnungen werden angezeigt und nicht automatisch ersetzt. Details und Hardwaregrenzen stehen im [Temperatur-Abschlussbericht](docs/temperature-fix-2026-12-14.md).
 
@@ -87,6 +91,57 @@ Ist nur ein Sensor gültig, enthält der andere Sensorwert `null`. Sind beide Se
 ```
 
 Weitere mögliche Fehlercodes sind `SENSOR_BUSY`, `MEASUREMENT_UNAVAILABLE` und der bestehende Timeout-/Verbindungsabbruchpfad ohne nachträgliche Antwort. Das Gateway muss daher `requestId` korrelieren und `null` als nicht verfügbaren Temperaturwert behandeln. Eine `beerId` darf in der Anforderung nicht mehr vorausgesetzt werden.
+
+## Messprotokoll und Wiederholungen
+
+Neue Gateways kündigen `measurementProtocol: 2` im `REGISTER_SENSOR_ACK` an.
+Erst dann ergänzt die Firmware Messframes um `assignmentId` und gegebenenfalls
+`startsNewSegment: true`. Die positive dezimale Zuordnungs-ID (maximal 19 Stellen)
+ist Bestandteil der beim Erfassen fixierten Messung. Auch eine neue Revision für
+denselben Sud beendet die alte Session mit protokolliertem Pufferreset. Gateways
+ohne diese Capability erhalten das bisherige Frameformat.
+
+Das komplette fachliche Payload einer Sequenz bleibt bei Wiederholungen gleich,
+einschließlich eines zum Erfassungszeitpunkt frischen Druckwerts. Nur das relative
+Messalter wächst. ACKs und terminale `MEASUREMENT_REJECTED` werden unter Protokoll 2
+nur für die passende Sequenz und Zuordnungs-ID des FIFO-Kopfs verarbeitet.
+Ein terminales Reject entfernt diesen Eintrag mit Fehlerlog, Zähler und letztem
+Fehler in `/api/status` (`gateway.rejectedMeasurementCount`, `lastRejectedSequence`,
+`lastRejectionCode`). Diese Diagnose liegt im RAM und ist kein dauerhaftes Messarchiv.
+Temporäre Netzwerk-/Backendfehler bleiben zur Wiederholung in der Outbox.
+Das begrenzte WebSocketbudget beträgt 512 Bytes. Jeder der 384 festen Outboxslots
+benötigt 56 statt 32 Bytes; die Outbox bleibt ohne dynamische Allokationen.
+
+Unveränderte gültige Temperaturpaare werden zusätzlich periodisch eingereiht.
+Die Heartbeatentscheidung beginnt nach 235 Sekunden, damit bei regulärem
+60-Sekunden-Messzyklus einschließlich fünf Sekunden Zeitreserve der Abstand unter
+fünf Minuten bleibt. Fehlende gültige Sensorpaare oder blockierte Netzwerkzustellung
+können diese Frist nicht garantieren. Start/Resume erzwingt weiterhin das erste
+frische Paar. Eine On-demand-Messung verbraucht diesen regulären Erstwert nicht.
+
+Konfigurierbare Aggregatfenster müssen positive ganze Sekunden sein (1000 bis
+3600000 ms). Beim Laden früher akzeptierter NVS-Werte wird ausschließlich eine
+gebrochene Fensterdauer auf die nächste volle Sekunde aufgerundet und geloggt;
+alle übrigen Werte und aktuelle gespeicherte Records bleiben erhalten. Neue
+Konfigurationsanfragen werden strikt validiert. Pausen bewahren Teilfenster und deren aktive Dauer. Der erste
+folgende Aggregatpunkt trägt `startsNewSegment: true`, auch wenn ein vorheriges
+unbeobachtetes/überlaufenes Fenster nicht übertragen wurde. Die UI muss diesen
+Punkt isolieren, da er Beobachtungen beider Seiten einer Pause enthalten kann.
+Ein erster Temperaturpunkt nach Start/Resume und ein On-demand-Wert während
+PAUSED/IDLE tragen ebenfalls den Segmentmarker.
+
+Fehlgeschlagene LWLP5000-Initialisierungen werden mit 1, 2, 4, 8, 16 und danach
+höchstens 30 Sekunden Abstand wiederholt. Ungültige bzw. veraltete Druckbeobachtungen
+zählen nicht als Kalibrierzeit. Nach Pause, Beobachtungslücke oder überlangem Puls
+verlangt der Detektor zunächst eine Druckfreigabe, bevor er wieder scharf wird.
+Kalibrierungs- und Aggregationsstandardwerte bleiben unverändert.
+
+Bei Protokoll 2 enthält ein On-demand-Auftrag zusätzlich seine `assignmentId`;
+Antwort und Request bleiben an diese Revision und die Socketgeneration gebunden.
+Der neue Gateway-API-Einstieg weist unzugeordnete Anforderungen sofort mit
+`DEVICE_UNASSIGNED` ab. Der direkte Legacy-Firmwareauftrag ohne Revision bleibt
+gegen alte Gateways kompatibel. Deployment: zuerst Backend/Gateway einschließlich
+Migration, dann UI, zuletzt Firmware.
 
 ## Persistenz
 

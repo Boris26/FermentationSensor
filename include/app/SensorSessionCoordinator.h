@@ -41,7 +41,7 @@ private:
         const TemperatureMeasurement& measurement);
     void handleStopMeasurementRequests();
     void handleMeasurementAssignments();
-    void applyMeasurementAssignment(const String& beerId);
+    void applyMeasurementAssignment(const String& beerId, const String& assignmentId = "");
     void handleRegistrationEstablished();
     void handleTemperatureRequest(bool sequenceReady);
     bool publishMeasurementState(MeasurementState state, bool force = false);
@@ -63,6 +63,8 @@ private:
     bool _sessionInitialized = false;
     bool _initialMeasurementPending = false;
     String _temperatureRequestId;
+    String _temperatureRequestAssignmentId;
+    uint32_t _temperatureRequestGeneration = 0;
     bool _requestConversionStarted = false;
     uint32_t _temperatureRequestedAtMs = 0;
     uint32_t _lastSensorCheckMs = 0;

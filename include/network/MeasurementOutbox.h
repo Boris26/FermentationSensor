@@ -47,6 +47,9 @@ struct OutboxEntry
         TemperatureMeasurementPayload temperature;
         BubbleActivityPayload bubbleActivity;
     } payload;
+    // Frozen capture context, never replaced with the current assignment on retry.
+    char assignmentId[20] = {};
+    bool startsNewSegment = false;
 
     uint32_t ageSeconds(uint32_t nowMs) const;
 };
@@ -67,9 +70,11 @@ public:
         bool pressureAvailable,
         float pressurePa,
         uint32_t measuredAtMs,
-        uint32_t pressureValidForMs = 0
+        uint32_t pressureValidForMs = 0,
+        const char* assignmentId = "",
+        bool startsNewSegment = false
     );
-    bool enqueueBubbleActivity(const BubbleActivityWindow& window);
+    bool enqueueBubbleActivity(const BubbleActivityWindow& window, const char* assignmentId = "");
 
     bool empty() const;
     bool full() const;

@@ -10,6 +10,7 @@ struct BubbleActivityWindow
     uint16_t bubbleCount = 0;
     float averagePressureDeltaPa = 0.0f;
     uint32_t pressureSampleCount = 0;
+    bool startsNewSegment = false;
 };
 
 // Aggregates technical bubble events using active RUNNING time only. Observed
@@ -54,6 +55,7 @@ private:
     uint32_t _pressureSampleCount = 0;
     bool _active = false;
     bool _paused = true;
+    bool _segmentPending = false;
     uint32_t _completedWindowRevision = 0;
     uint32_t _droppedWindowCount = 0;
     uint32_t _unobservedWindowCount = 0;

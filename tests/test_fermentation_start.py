@@ -33,7 +33,7 @@ class FermentationStartTests(unittest.TestCase):
     def test_existing_websocket_measurement_flow_is_unchanged(self):
         self.assertIn("_serverClient.sendMeasurement(pending", TRANSPORT)
         self.assertIn(
-            "_serverClient.takeMeasurementAcknowledgement(acknowledgedSequence)",
+            "_serverClient.takeMeasurementAcknowledgement(acknowledgedSequence, &acknowledgedAssignment)",
             TRANSPORT,
         )
         self.assertIn('type.stringEquals("MEASUREMENT_ACK")', CLIENT)

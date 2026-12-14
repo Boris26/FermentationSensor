@@ -36,9 +36,9 @@ class NanoEsp32PortTests(unittest.TestCase):
         for pin in ("D2", "D3", "D4", "D5", "D6", "A4/SDA", "A5/SCL"):
             self.assertIn(pin, readme)
         for declaration in (
-            "ONE_WIRE_PIN = D2", "MEASUREMENT_BUTTON_PIN = D3",
+            "ONE_WIRE_PIN = D2", "MEASUREMENT_BUTTON_PIN = D6",
             "STATUS_LED_PIN = D4", "SENSOR_ERROR_LED_PIN = D5",
-            "SESSION_LED_PIN = D6",
+            "SESSION_LED_PIN = D3",
         ):
             self.assertIn(declaration, config)
         self.assertIn("confused with raw", config)
