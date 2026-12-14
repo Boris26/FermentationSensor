@@ -1,3 +1,4 @@
+#include "network/Log.h"
 #include "network/ServerClient.h"
 #include "network/BoundedJson.h"
 #include "config/Config.h"
@@ -82,9 +83,7 @@ void ServerClient::begin(
 )
 {
     if (!endpoint.isValid()) {
-        Serial.println(
-            "ServerClient: no valid server configuration."
-        );
+        LOG(ERROR, "WebSocket", "ServerClient: no valid server configuration.");
 
         return;
     }
@@ -109,25 +108,7 @@ void ServerClient::begin(
     _reconnectIntervalMs = INITIAL_RECONNECT_INTERVAL_MS;
 
 
-    Serial.print(
-        "ServerClient: configured for ws://"
-    );
-
-    Serial.print(
-        _endpoint.address
-    );
-
-    Serial.print(
-        ":"
-    );
-
-    Serial.print(
-        _endpoint.port
-    );
-
-    Serial.println(
-        _endpoint.path
-    );
+    LOG(DEBUG, "WebSocket", "WS_CONFIGURED host=%s port=%u", _endpoint.address.c_str(), static_cast<unsigned>(_endpoint.port));
 
 
     connect();
@@ -164,9 +145,7 @@ void ServerClient::update()
     ) {
         if (_failedConnectionCycles < 255) ++_failedConnectionCycles;
         disconnect("underlying TCP/WebSocket not connected");
-        Serial.print('['); Serial.print(millis());
-        Serial.print(" ms] WS_RECONNECT_SCHEDULED delay=");
-        Serial.println(_reconnectIntervalMs);
+        LOG(DEBUG, "WebSocket", "WS_RECONNECT_SCHEDULED delay=%lu", _reconnectIntervalMs);
 
         return;
     }
@@ -181,9 +160,7 @@ void ServerClient::update()
         millis() - _registrationSentMs >=
             REGISTRATION_TIMEOUT_MS
     ) {
-        Serial.println(
-            "ServerClient: registration ACK timed out."
-        );
+        LOG(WARN, "WebSocket", "ServerClient: registration ACK timed out.");
 
         if (_failedConnectionCycles < 255) ++_failedConnectionCycles;
         disconnect("registration ACK timeout");
@@ -315,9 +292,7 @@ void ServerClient::onNetworkDisconnected()
         return;
     }
 
-    Serial.println(
-        "ServerClient: WiFi connection lost."
-    );
+    LOG(DEBUG, "WebSocket", "ServerClient: WiFi connection lost.");
 
     disconnect("WiFi disconnected");
 }
@@ -335,8 +310,7 @@ void ServerClient::requestReconnect()
     if (!_configured) return;
     disconnect("reconnect explicitly requested");
     _lastConnectionAttemptMs = millis() - _reconnectIntervalMs;
-    Serial.print('['); Serial.print(millis());
-    Serial.println(" ms] WS_RECONNECT_SCHEDULED delay=0");
+    LOG(DEBUG, "WebSocket", "WS_RECONNECT_SCHEDULED delay=0");
 }
 
 uint8_t ServerClient::failedConnectionCycles() const
@@ -360,7 +334,7 @@ void ServerClient::connect()
     // complete WebSocket/TCP stack so stale library state cannot survive forever.
     if (_failedConnectionCycles > 0 &&
         _failedConnectionCycles % SOCKET_RECREATE_FAILURE_INTERVAL == 0) {
-        Serial.println("ServerClient: recreating WebSocket and TCP clients.");
+        LOG(DEBUG, "WebSocket", "ServerClient: recreating WebSocket and TCP clients.");
         destroySocketClient();
     }
 
@@ -374,9 +348,7 @@ void ServerClient::connect()
 
 
         if (_webSocketClient == nullptr) {
-            Serial.println(
-                "ServerClient: failed to allocate WebSocket client."
-            );
+            LOG(ERROR, "WebSocket", "ServerClient: failed to allocate WebSocket client.");
 
             _connected = false;
             _registered = false;
@@ -392,24 +364,7 @@ void ServerClient::connect()
     _wifiClient.stop();
 
 
-    Serial.print('['); Serial.print(millis());
-    Serial.print(" ms] WS_CONNECT_ATTEMPT url=ws://");
-
-    Serial.print(
-        _endpoint.address
-    );
-
-    Serial.print(
-        ":"
-    );
-
-    Serial.print(
-        _endpoint.port
-    );
-
-    Serial.println(
-        _endpoint.path
-    );
+    LOG(DEBUG, "WebSocket", "WS_CONNECT_ATTEMPT host=%s port=%u", _endpoint.address.c_str(), static_cast<unsigned>(_endpoint.port));
 
 
     const int result =
@@ -419,13 +374,11 @@ void ServerClient::connect()
 
 
     if (result != 0) {
-        Serial.print(
-            "ServerClient: WebSocket connection failed, result="
-        );
-
-        Serial.println(
-            result
-        );
+        if (_failedConnectionCycles == 0) {
+            LOG(ERROR, "WebSocket", "WS_CONNECT_FAILED result=%d", result);
+        } else {
+            LOG(DEBUG, "WebSocket", "WS_CONNECT_FAILED result=%d", result);
+        }
 
 
         _webSocketClient->stop();
@@ -439,10 +392,7 @@ void ServerClient::connect()
 
         _reconnectIntervalMs = reconnectDelay(_failedConnectionCycles);
 
-        Serial.print(
-            "ServerClient: next reconnect in ms="
-        );
-        Serial.println(_reconnectIntervalMs);
+        LOG(DEBUG, "WebSocket", "WS_RECONNECT_SCHEDULED delay=%lu", _reconnectIntervalMs);
 
         return;
     }
@@ -465,8 +415,7 @@ void ServerClient::connect()
     _lastTxMs = _connectedAtMs;
 
 
-    Serial.print('['); Serial.print(_connectedAtMs);
-    Serial.println(" ms] WS_CONNECTED");
+    LOG(INFO, "WebSocket", "WS_CONNECTED");
 
 
     sendRegistration();
@@ -477,15 +426,11 @@ void ServerClient::printDisconnectDiagnostics(const char* reason) const
 {
     const unsigned long now = millis();
     const int wifiStatus = WiFi.status();
-    Serial.print('['); Serial.print(now); Serial.println(" ms] WS_DISCONNECTED");
-    Serial.print("  reason="); Serial.println(reason);
-    Serial.print("  wifiStatus="); Serial.println(wifiStatus);
-    Serial.print("  rssi="); Serial.println(wifiStatus == WL_CONNECTED ? WiFi.RSSI() : 0);
-    Serial.print("  socketConnected=");
-    Serial.println(_webSocketClient != nullptr && _webSocketClient->connected());
-    Serial.print("  connectionAge="); Serial.println(now - _connectedAtMs);
-    Serial.print("  lastRxAge="); Serial.println(now - _lastRxMs);
-    Serial.print("  lastTxAge="); Serial.println(now - _lastTxMs);
+    LOG(WARN, "WebSocket",
+        "WS_DISCONNECTED reason=%s wifiStatus=%d rssi=%ld socketConnected=%d connectionAge=%lu lastRxAge=%lu lastTxAge=%lu",
+        reason, wifiStatus, wifiStatus == WL_CONNECTED ? static_cast<long>(WiFi.RSSI()) : 0L,
+        _webSocketClient != nullptr && _webSocketClient->connected(),
+        now - _connectedAtMs, now - _lastRxMs, now - _lastTxMs);
 }
 
 void ServerClient::disconnect(const char* reason)
@@ -560,13 +505,7 @@ void ServerClient::sendRegistration()
         _registrationSentMs =
             millis();
 
-        Serial.print(
-            "ServerClient: registration sent: "
-        );
 
-        Serial.println(
-            message
-        );
     }
     else if (_failedConnectionCycles < 255) {
         ++_failedConnectionCycles;
@@ -591,9 +530,7 @@ bool ServerClient::sendTextMessage(
         message.length() >
             MAX_WEBSOCKET_MESSAGE_SIZE
     ) {
-        Serial.print("ServerClient: ");
-        Serial.print(description);
-        Serial.println(" message exceeds WebSocket TX buffer.");
+        LOG(ERROR, "WebSocket", "WS_TX_OVERSIZE type=%s", description);
 
         disconnect("outgoing message exceeds TX buffer");
         return false;
@@ -605,10 +542,7 @@ bool ServerClient::sendTextMessage(
         );
 
     if (beginResult != 0) {
-        Serial.print("ServerClient: failed to begin ");
-        Serial.print(description);
-        Serial.print(" message, result=");
-        Serial.println(beginResult);
+        LOG(ERROR, "WebSocket", "WS_TX_BEGIN_FAILED type=%s result=%d", description, beginResult);
 
         disconnect("beginMessage failed");
         return false;
@@ -623,12 +557,7 @@ bool ServerClient::sendTextMessage(
         );
 
     if (bytesWritten != message.length()) {
-        Serial.print("ServerClient: incomplete ");
-        Serial.print(description);
-        Serial.print(" message write, bytes=");
-        Serial.print(bytesWritten);
-        Serial.print(" expected=");
-        Serial.println(message.length());
+        LOG(ERROR, "WebSocket", "WS_TX_INCOMPLETE type=%s bytes=%u expected=%u", description, static_cast<unsigned>(bytesWritten), static_cast<unsigned>(message.length()));
 
         disconnect("incomplete WebSocket write");
         return false;
@@ -637,19 +566,15 @@ bool ServerClient::sendTextMessage(
     if (nonBlocking && !endMessageNonBlocking()) return false;
     const int endResult = nonBlocking ? 0 : _webSocketClient->endMessage();
     if (endResult != 0) {
-        Serial.print("ServerClient: failed to end ");
-        Serial.print(description);
-        Serial.print(" message, result=");
-        Serial.println(endResult);
+        LOG(ERROR, "WebSocket", "WS_TX_END_FAILED type=%s result=%d", description, endResult);
 
         disconnect("endMessage failed");
         return false;
     }
 
     _lastTxMs = millis();
-    Serial.print('['); Serial.print(_lastTxMs);
-    Serial.print(" ms] WS_TX type="); Serial.print(description);
-    Serial.print(" bytes="); Serial.println(message.length());
+    LOG(DEBUG, "WebSocket", "WS_TX type=%s bytes=%u data=%s",
+        description, static_cast<unsigned>(message.length()), message.c_str());
     return true;
 }
 
@@ -669,7 +594,7 @@ bool ServerClient::endMessageNonBlocking()
     const int written = send(_wifiClient.fd(), frame, size, MSG_DONTWAIT);
     if (written == static_cast<int>(size)) return true;
     if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-        Serial.println("ServerClient: socket could not accept temperature request frame.");
+        LOG(DEBUG, "WebSocket", "ServerClient: socket could not accept temperature request frame.");
         return false;
     }
     // A partially written frame cannot be followed by regular socket traffic.
@@ -701,10 +626,7 @@ void ServerClient::handleIncomingMessages()
         static_cast<size_t>(messageSize) >
             MAX_WEBSOCKET_MESSAGE_SIZE
     ) {
-        Serial.print(
-            "ServerClient: incoming message too large, bytes="
-        );
-        Serial.println(messageSize);
+        LOG(WARN, "WebSocket", "WS_RX_OVERSIZE bytes=%d", messageSize);
 
         disconnect("incoming message exceeds RX buffer");
         return;
@@ -717,16 +639,15 @@ void ServerClient::handleIncomingMessages()
 
     _lastRxMs = millis();
     if (messageType == TYPE_PING) {
-        Serial.print('['); Serial.print(_lastRxMs); Serial.println(" ms] WS_RX PING");
+        LOG(DEBUG, "WebSocket", "WS_RX PING");
         return;
     }
     if (messageType == TYPE_PONG) {
-        Serial.print('['); Serial.print(_lastRxMs); Serial.println(" ms] WS_RX PONG");
+        LOG(DEBUG, "WebSocket", "WS_RX PONG");
         return;
     }
     if (messageType != TYPE_TEXT) {
-        Serial.print('['); Serial.print(_lastRxMs);
-        Serial.print(" ms] WS_RX type="); Serial.println(messageType);
+        LOG(DEBUG, "WebSocket", "WS_RX type=%d", messageType);
         return;
     }
 
@@ -757,15 +678,6 @@ void ServerClient::handleIncomingMessages()
     }
 
 
-    Serial.print('['); Serial.print(_lastRxMs);
-    Serial.print(" ms] WS_RX TEXT bytes="); Serial.print(messageSize);
-    Serial.print(" data=");
-
-    Serial.println(
-        message
-    );
-
-
     handleMessage(
         message
     );
@@ -777,11 +689,30 @@ void ServerClient::handleMessage(const String& message)
     BoundedJson::Document document;
     if (!document.parse(message.c_str(), message.length(), MAX_WEBSOCKET_MESSAGE_SIZE) ||
         !document.root().isObject() || !document.root().member("type").isString()) {
-        Serial.println("ServerClient: invalid JSON message.");
+        logInvalidMessage("invalid_json");
         return;
     }
     const auto root = document.root();
     const auto type = root.member("type");
+    if (Log::enabled(LogLevel::DEBUG)) {
+        // Only print complete inbound payloads using known, scalar protocol fields.
+        // Unknown fields and nested data can carry credentials or other private data.
+        bool knownType = false;
+        for (const char* name : {"MEASUREMENT_ACK", "REGISTER_SENSOR_ACK", "STOP_MEASUREMENT",
+                                 "ASSIGN_MEASUREMENT", "REQUEST_TEMPERATURE_MEASUREMENT", "TEMPERATURE_CONTROL_STATE"}) {
+            if (type.stringEquals(name)) {
+                knownType = true;
+                break;
+            }
+        }
+        size_t knownTokens = 1;
+        for (const char* key : {"type", "sequence", "beerId", "requestId", "controlEnabled", "targetTemperature"}) {
+            const auto value = root.member(key);
+            if (value.exists() && !value.isObject() && !value.isArray()) knownTokens += 2;
+        }
+        LOG(DEBUG, "WebSocket", "WS_RX TEXT bytes=%u data=%s", static_cast<unsigned>(message.length()),
+            knownType && document.tokenCount() == knownTokens ? message.c_str() : "[omitted: unrecognized type or fields]");
+    }
 
     if (type.stringEquals("MEASUREMENT_ACK")) {
         uint32_t sequence;
@@ -798,7 +729,7 @@ void ServerClient::handleMessage(const String& message)
             if (assignment.exists()) {
                 char id[MAX_WEBSOCKET_MESSAGE_SIZE + 1];
                 if (!assignment.copyString(id, sizeof(id)) || !isSafeFinishedBeerId(String(id))) {
-                    Serial.println("ServerClient: invalid registration assignment.");
+                    logInvalidMessage("invalid_registration_assignment");
                     return;
                 }
                 finishedBeerId = id;
@@ -808,7 +739,7 @@ void ServerClient::handleMessage(const String& message)
             _registered = true;
             _registrationEstablished = true;
             _failedConnectionCycles = 0;
-            Serial.println("ServerClient: sensor registered.");
+            LOG(INFO, "WebSocket", "ServerClient: sensor registered.");
         }
         return;
     }
@@ -821,7 +752,7 @@ void ServerClient::handleMessage(const String& message)
     if (type.stringEquals("ASSIGN_MEASUREMENT")) {
         char id[MAX_WEBSOCKET_MESSAGE_SIZE + 1];
         if (!root.member("beerId").copyString(id, sizeof(id)) || !isSafeFinishedBeerId(String(id))) {
-            Serial.println("ServerClient: invalid measurement assignment.");
+            logInvalidMessage("invalid_measurement_assignment");
             return;
         }
         queueMeasurementAssignment(String(id), true);
@@ -847,12 +778,21 @@ void ServerClient::handleMessage(const String& message)
         if (!_registered || !root.member("controlEnabled").boolean(state.controlEnabled) ||
             !root.member("sequence").unsignedInteger(state.sequence)) return;
         const auto target = root.member("targetTemperature");
-        if (!target.exists()) return;
+        if (!target.exists()) {
+            logInvalidMessage("missing_target_temperature_field");
+            return;
+        }
         if (!target.isNull()) {
             double temperature;
-            if (!target.number(temperature)) return;
+            if (!target.number(temperature)) {
+                logInvalidMessage("invalid_target_temperature");
+                return;
+            }
             state.targetTemperatureC = static_cast<float>(temperature);
-            if (!std::isfinite(state.targetTemperatureC)) return;
+            if (!std::isfinite(state.targetTemperatureC)) {
+                logInvalidMessage("invalid_target_temperature");
+                return;
+            }
             state.targetTemperatureValid = true;
         }
         // Only a new per-connection sequence may refresh the reception time.
@@ -866,7 +806,16 @@ void ServerClient::handleMessage(const String& message)
         return;
     }
 
-    Serial.println("ServerClient: unknown message type.");
+    LOG(DEBUG, "WebSocket", "ServerClient: unknown message type.");
+}
+
+void ServerClient::logInvalidMessage(const char* reason)
+{
+    const unsigned long now = millis();
+    if (_invalidMessageLogged && now - _lastInvalidMessageMs < 30000) return;
+    _invalidMessageLogged = true;
+    _lastInvalidMessageMs = now;
+    LOG(WARN, "WebSocket", "WS_RX_INVALID reason=%s", reason);
 }
 
 bool ServerClient::isSafeFinishedBeerId(const String& value)

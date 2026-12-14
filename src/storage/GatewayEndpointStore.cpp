@@ -1,5 +1,5 @@
 #include "storage/GatewayEndpointStore.h"
-#include "network/SerialLogger.h"
+#include "network/Log.h"
 
 #include <cstring>
 
@@ -8,7 +8,7 @@ GatewayEndpointStore::GatewayEndpointStore(FlashStorage& storage) : _storage(sto
 bool GatewayEndpointStore::begin()
 {
     _initialized = true;
-    Serial.println("GatewayEndpointStore: cache ready.");
+    LOG(DEBUG, "Storage", "GatewayEndpointStore: cache ready.");
     return true;
 }
 
@@ -44,7 +44,7 @@ bool GatewayEndpointStore::save(const GatewayEndpoint& endpoint)
         existing.port == endpoint.port &&
         existing.path == endpoint.path &&
         existing.protocolVersion == endpoint.protocolVersion) {
-        Serial.println("GatewayEndpointStore: cache unchanged.");
+        LOG(DEBUG, "Storage", "GatewayEndpointStore: cache unchanged.");
         return true;
     }
 
@@ -54,7 +54,7 @@ bool GatewayEndpointStore::save(const GatewayEndpoint& endpoint)
     endpoint.path.toCharArray(stored.path, sizeof(stored.path));
     stored.protocolVersion = endpoint.protocolVersion;
     const bool saved = _storage.setBytes(STORAGE_KEY, &stored, sizeof(stored));
-    Serial.println(saved ? "GatewayEndpointStore: cache updated."
-                         : "GatewayEndpointStore: cache update failed.");
+    if (saved) LOG(INFO, "Storage", "GatewayEndpointStore: cache updated.");
+    else LOG(ERROR, "Storage", "GatewayEndpointStore: cache update failed.");
     return saved;
 }

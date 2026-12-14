@@ -1,5 +1,5 @@
 #include "sensors/PressureSensor.h"
-#include "network/SerialLogger.h"
+#include "network/Log.h"
 
 #include <Arduino.h>
 #include <Wire.h>
@@ -48,9 +48,7 @@ void PressureSensor::applyConfig(const SensorConfig& config)
 
 void PressureSensor::begin()
 {
-    Serial.println(
-        "PressureSensor: initializing..."
-    );
+    LOG(DEBUG, "PressureSensor", "PressureSensor: initializing...");
 
     _readAttempted = false;
     _lastReadValid = false;
@@ -63,7 +61,7 @@ void PressureSensor::begin()
     {
         _available = false;
 
-        Serial.println("PressureSensor: initialization failed.");
+        LOG(ERROR, "PressureSensor", "PressureSensor: initialization failed.");
 
         return;
     }
@@ -71,9 +69,7 @@ void PressureSensor::begin()
     _available = true;
     _lastReadError = Lwlp5000ReadError::NONE;
 
-    Serial.println(
-        "PressureSensor: ready."
-    );
+    LOG(DEBUG, "PressureSensor", "PressureSensor: ready.");
 }
 
 
@@ -97,24 +93,27 @@ void PressureSensor::update()
     _lastReadMs = now;
 
     const Lwlp5000Sample sample = _driver.read();
+    const bool recovered = _readAttempted && !_lastReadValid && sample.valid;
+    const bool newFailure = !_readAttempted || _lastReadValid || _lastReadError != sample.error;
     _readAttempted = true;
     _lastReadValid = sample.valid;
     _measurementValid = sample.valid;
     _lastReadError = sample.error;
 
     if (!sample.valid) {
+        if (newFailure) {
+            LOG(ERROR, "PressureSensor", "PRESSURE_READ_FAILED reason=%s", pressureReadErrorName(sample.error));
+        }
         if (
             _config.rawPressureDiagnosticsEnabled &&
             sample.error != Lwlp5000ReadError::NONE
         ) {
-            Serial.print("PRESSURE_READ_INVALID,");
-            Serial.print(now);
-            Serial.print(',');
-            Serial.println(pressureReadErrorName(sample.error));
+            LOG(DEBUG, "PressureSensor", "PRESSURE_READ_INVALID,%lu,%s", now, pressureReadErrorName(sample.error));
         }
         return;
     }
 
+    if (recovered) LOG(INFO, "PressureSensor", "PRESSURE_READ_RECOVERED");
     _pressurePa = sample.pressurePa;
     _lastSuccessfulMeasurementMs = millis();
 
@@ -139,36 +138,23 @@ void PressureSensor::update()
 
     if (_config.rawPressureDiagnosticsEnabled)
     {
-        Serial.print("PRESSURE,");
-        Serial.print(now);
-        Serial.print(',');
-        Serial.println(_pressurePa, 2);
+        LOG(DEBUG, "PressureSensor", "PRESSURE,%lu,%.2f", now, _pressurePa);
     }
 
     if (_config.eventDiagnosticsEnabled)
     {
         if (!wasCalibrated && _bubbleDetector.isCalibrated())
         {
-            Serial.print("PRESSURE_CALIBRATED,baseline=");
-            Serial.print(_bubbleDetector.baselinePa(), 2);
-            Serial.print(",noise=");
-            Serial.print(_bubbleDetector.noisePa(), 2);
-            Serial.print(",trigger=");
-            Serial.print(_bubbleDetector.triggerDeltaPa(), 2);
-            Serial.print(",release=");
-            Serial.println(_bubbleDetector.releaseDeltaPa(), 2);
+            LOG(INFO, "BubbleDetector", "PRESSURE_CALIBRATED,baseline=%.2f,noise=%.2f,trigger=%.2f,release=%.2f",
+                _bubbleDetector.baselinePa(), _bubbleDetector.noisePa(), _bubbleDetector.triggerDeltaPa(), _bubbleDetector.releaseDeltaPa());
         }
 
         if (bubbleDetected)
         {
             const BubbleEvent& event =
                 _bubbleDetector.lastBubbleEvent();
-            Serial.print("BUBBLE,");
-            Serial.print(event.startedAtMs);
-            Serial.print(',');
-            Serial.print(event.durationMs);
-            Serial.print(',');
-            Serial.println(event.peakDeltaPa, 2);
+            LOG(DEBUG, "BubbleDetector", "BUBBLE,%lu,%lu,%.2f",
+                static_cast<unsigned long>(event.startedAtMs), static_cast<unsigned long>(event.durationMs), event.peakDeltaPa);
         }
 
         if (
@@ -179,14 +165,9 @@ void PressureSensor::update()
         {
             const BubbleActivityWindow& window =
                 _bubbleActivityAggregator.completedWindow();
-            Serial.print("BUBBLE_WINDOW,");
-            Serial.print(window.startedAtMs);
-            Serial.print(',');
-            Serial.print(window.durationMs);
-            Serial.print(',');
-            Serial.print(window.bubbleCount);
-            Serial.print(',');
-            Serial.println(window.averagePressureDeltaPa, 2);
+            LOG(DEBUG, "BubbleDetector", "BUBBLE_WINDOW,%lu,%lu,%lu,%.2f",
+                static_cast<unsigned long>(window.startedAtMs), static_cast<unsigned long>(window.durationMs),
+                static_cast<unsigned long>(window.bubbleCount), window.averagePressureDeltaPa);
             _diagnosedWindowRevision =
                 _bubbleActivityAggregator.completedWindowRevision();
         }
@@ -216,9 +197,8 @@ void PressureSensor::onSessionPaused()
 void PressureSensor::onSessionStopped()
 {
     if (_bubbleActivityAggregator.isActive() || _bubbleActivityAggregator.hasCompletedWindow()) {
-        Serial.print("BUBBLE_WINDOWS_DISCARDED warning reason=session_reset completed=");
-        Serial.print(_bubbleActivityAggregator.completedWindowCount());
-        Serial.print(" partial="); Serial.println(_bubbleActivityAggregator.isActive() ? 1 : 0);
+        LOG(WARN, "BubbleDetector", "BUBBLE_WINDOWS_DISCARDED reason=session_reset completed=%u partial=%d",
+            static_cast<unsigned>(_bubbleActivityAggregator.completedWindowCount()), _bubbleActivityAggregator.isActive());
     }
     _measurementValid = false;
     _bubbleDetector.resetSession();

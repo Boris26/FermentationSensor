@@ -10,8 +10,6 @@ CLIENT = (ROOT / "src/network/ServerClient.cpp").read_text()
 COORDINATOR = (ROOT / "src/app/SensorSessionCoordinator.cpp").read_text()
 LOGGER_H = (ROOT / "include/network/RemoteLogger.h").read_text()
 LOGGER = (ROOT / "src/network/RemoteLogger.cpp").read_text()
-SERIAL = (ROOT / "src/network/SerialLogger.cpp").read_text()
-PRIVACY = (ROOT / "include/network/SerialLogPrivacy.h").read_text()
 
 
 class TemperatureWebSocketDiagnosticsTests(unittest.TestCase):
@@ -20,7 +18,7 @@ class TemperatureWebSocketDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("SENSOR_DIAGNOSTIC_EVENT", CLIENT)
 
     def test_temperature_failures_are_sent_to_central_logger(self):
-        self.assertIn("_remoteLogger.error", COORDINATOR)
+        self.assertIn('LOG(ERROR, "TemperatureSensor"', COORDINATOR)
         self.assertIn("TEMPERATURE_SENSOR_FAILED", COORDINATOR)
         self.assertIn("RemoteLogger", LOGGER_H)
 
@@ -28,7 +26,6 @@ class TemperatureWebSocketDiagnosticsTests(unittest.TestCase):
         self.assertIn("application/stream+json", LOGGER)
         self.assertIn("POST ", LOGGER)
         self.assertIn("insert/jsonline", LOGGER)
-        self.assertIn('"ERROR"', LOGGER)
         self.assertIn("SYSTEM_START", LOGGER)
         self.assertIn("ESP.getFreeHeap", LOGGER)
 
@@ -38,18 +35,11 @@ class TemperatureWebSocketDiagnosticsTests(unittest.TestCase):
         self.assertIn("_ambientDiagnosticUpdatePending", TEMP_H)
         self.assertIn("_beerDiagnosticUpdatePending", TEMP_H)
 
-    def test_extended_serial_logging_is_debug_only_and_redacted(self):
-        self.assertIn("debugSerialLine", LOGGER)
-        self.assertIn("extendedLogging", LOGGER)
-        self.assertIn("REDACTED_SENSITIVE_SERIAL_LINE", SERIAL)
-        self.assertIn("SerialLogPrivacy::sensitive", SERIAL)
-        self.assertIn("password", PRIVACY)
-        self.assertIn("ssid", PRIVACY)
-        self.assertIn("token", PRIVACY)
-
-    def test_recurring_logs_are_not_deduplicated(self):
-        self.assertNotIn("ERROR_COOLDOWN", LOGGER)
-        self.assertNotIn("_lastErrorKey", LOGGER)
+    def test_websocket_payloads_are_debug_only(self):
+        for line in CLIENT.splitlines():
+            if "WS_TX " in line or "WS_RX " in line:
+                self.assertIn('LOG(DEBUG, "WebSocket"', line)
+        self.assertIn("document.tokenCount() == knownTokens", CLIENT)
 
 
 if __name__ == "__main__":

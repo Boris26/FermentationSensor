@@ -30,7 +30,8 @@ Die HTTP-Endpunkte sind:
 | --- | --- | --- |
 | `GET` | `/` | Lokale HTML-Konfigurationsseite |
 | `GET` | `/api/config` | Aktuelle technische Sensor-Konfiguration |
-| `POST` | `/api/config` | Vollständige technische Konfiguration speichern |
+| `POST` | `/api/config` | Technische Konfiguration speichern |
+| `PUT` | `/api/log-level` | Mindest-Log-Level für USB-Serial und VictoriaLogs ändern |
 | `GET` | `/api/device` | UUID und Anzeigename lesen |
 | `PUT` | `/api/device/name` | Anzeigenamen ändern |
 
@@ -38,6 +39,12 @@ Die HTTP-Endpunkte sind:
 `IDLE` befindet. In `RUNNING` oder `PAUSED` antwortet der Sensor mit HTTP `409`.
 Dadurch werden Kalibrierung, Bubble-Erkennung und Aggregationsfenster nicht mitten
 in einer laufenden Messung umkonfiguriert.
+
+Der separate Aufruf `PUT /api/log-level` mit etwa `{"level":"DEBUG"}` funktioniert
+auch in `RUNNING` und `PAUSED`. Er speichert die Schwelle und wendet sie sofort
+auf beide Log-Ausgaben an. `GET /api/config` liefert die aktive Schwelle unter
+`remoteLogging.level`. Die Werte sind `ERROR`, `WARN`, `INFO` (Standard) und
+`DEBUG`. [Logging](logging.md)
 
 ## Persistenz
 
@@ -50,13 +57,15 @@ sensor_config_v1
 Der Record enthält:
 
 - Magic `SCFG`,
-- Config-Version `1`,
+- Config-Version `3`,
 - Record-Größe,
 - sämtliche Werte aus `SensorConfig`.
 
 Ein Write wird anschließend vollständig aus dem Flash zurückgelesen und bytegleich
 verifiziert. Erst danach wird die neue Konfiguration zur Laufzeit aktiviert.
-Identische Konfigurationen erzeugen keinen erneuten Flash-Write.
+Identische Konfigurationen erzeugen keinen erneuten Flash-Write. Für Version 1
+und 2 wird die frühere Option „Erweitertes Logging“ auf `DEBUG` (aktiv) oder
+`INFO` (inaktiv) abgebildet.
 
 Fehlt der Record oder ist er ungültig, verwendet der Sensor die sicheren Defaults.
 Die maßgebliche Implementierung befindet sich in:
@@ -70,7 +79,7 @@ Die maßgebliche Implementierung befindet sich in:
 | Bereich | API-Feld | Default | Gültiger Bereich | Bedeutung |
 | --- | --- | ---: | ---: | --- |
 | Diagnose | `events` | `true` | Boolean | Ereignisdiagnose für Kalibrierung, Bubble-Events und Aktivitätsfenster |
-| Diagnose | `rawPressure` | `false` | Boolean | Hochfrequente serielle Rohdruckausgabe |
+| Diagnose | `rawPressure` | `false` | Boolean | Hochfrequente Rohdruckausgabe auf `DEBUG` |
 | Druck | `sampleIntervalMs` | `100 ms` | `1 … 60000 ms` | Abstand zwischen Druckmessungen |
 | Druck | `calibrationMs` | `300000 ms` | `1 … 3600000 ms` | Dauer der Druck-Kalibrierung |
 | Druck | `minTriggerDeltaPa` | `0.50 Pa` | `> 0 … 10000 Pa` | Untere Mindestschwelle für einen Bubble-Trigger |
@@ -91,8 +100,8 @@ Alle Fließkommazahlen müssen endlich sein. `NaN` und `Inf` werden abgelehnt.
 
 Default: `true`
 
-Aktiviert die sinnvollen ereignisbasierten seriellen Diagnoseausgaben. Dazu gehören
-unter anderem:
+Aktiviert Diagnosemeldungen für die Kalibrierung (`INFO`), Bubble-Events und
+Aktivitätsfenster (beide `DEBUG`).
 
 ```text
 PRESSURE_CALIBRATED,...
@@ -107,7 +116,7 @@ im normalen Testbetrieb gut nutzbar.
 
 Default: `false`
 
-Aktiviert die hochfrequente Rohdruckausgabe:
+Aktiviert die hochfrequente Rohdruckausgabe auf `DEBUG`.
 
 ```text
 PRESSURE,<millis>,<pressurePa>

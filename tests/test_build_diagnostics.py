@@ -1,7 +1,6 @@
-"""Build identity and privacy regression checks without firmware or network access."""
+"""Build identity regression checks without firmware or network access."""
 from pathlib import Path
 import runpy
-import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -9,23 +8,6 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 
 class BuildDiagnosticsTests(unittest.TestCase):
-    def test_bssid_diagnostics_survive_but_credentials_do_not(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / 'privacy.cpp'
-            source.write_text(r'''
-#include "network/SerialLogPrivacy.h"
-#include <cassert>
-int main() {
-  for (auto line : {"WIFI_CONNECTED bssid=aa:bb:cc:dd:ee:ff", "target_bssid=11 actual_bssid=22", "WIFI_SCAN generation=2 error=-1"})
-    assert(!SerialLogPrivacy::sensitive(line));
-  for (auto line : {"ssid=private bssid=aa", "Stored SSID: private", "Password: secret", "passphrase=value", "credentials stored", "TOKEN=x", "Bearer x", "psk=value", "target_ssid=private", "wifiSSID=private"})
-    assert(SerialLogPrivacy::sensitive(line));
-}
-'''.replace('#include <cassert>', '#include <cassert>\n#include <initializer_list>'))
-            binary = Path(directory) / 'privacy'
-            subprocess.run(['g++', '-std=c++11', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT/'include'), str(source), '-o', str(binary)], check=True)
-            subprocess.run([str(binary)], check=True)
-
     def test_build_identity_captures_full_commit_and_untracked_dirty(self):
         with tempfile.TemporaryDirectory() as directory:
             framework = Path(directory)

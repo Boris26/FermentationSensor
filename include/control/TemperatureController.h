@@ -55,5 +55,8 @@ private:
     unsigned long _lastHeatingOnMs = 0;
     unsigned long _lastHeatingOffMs = 0;
 
-    void applyHeating(bool enabled, unsigned long nowMs);
+    const char* _lastOffReason = nullptr;
+
+    void applyHeating(bool enabled, unsigned long nowMs, const char* reason);
+    void stopHeating(unsigned long nowMs, const char* reason, bool safety);
 };

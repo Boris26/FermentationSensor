@@ -4,7 +4,7 @@
 #include <string>
 using String = std::string;
 
-// Host-side Arduino output contract used by production SerialLogger.h.
+// Host-side Arduino output contract for the serial console.
 class Print {
 public:
     virtual ~Print() = default;

@@ -66,7 +66,6 @@ inline void delay(unsigned long ms) { waitedMs += ms; }
 """)
         (directory / "storage").mkdir()
         (directory / "network").mkdir()
-        (directory / "network/SerialLogger.h").write_text("#pragma once\n")
         (directory / "storage/StorageMaintenance.h").write_text(r"""
 #pragma once
 class StorageMaintenance {

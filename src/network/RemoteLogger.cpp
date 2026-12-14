@@ -8,13 +8,14 @@
 #include <atomic>
 #include <new>
 #include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <lwip/sockets.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
 namespace {
 constexpr unsigned long REQUEST_TIMEOUT_MS = 1200;
-constexpr int32_t CONNECT_TIMEOUT_MS = 800;
 constexpr unsigned long RETRY_BACKOFF_MS = 5000;
 
 const char* resetReasonName(esp_reset_reason_t reason)
@@ -53,14 +54,16 @@ void RemoteLogger::resolveHost(void* argument)
 
 void RemoteLogger::begin(const SensorConfig& config)
 {
+    Log::output().sink = publish;
+    Log::output().context = this;
     configure(config);
 }
 
 void RemoteLogger::configure(const SensorConfig& config)
 {
     _enabled = config.remoteLoggingEnabled;
-    _extendedLogging = config.extendedRemoteLogging;
-    if (_url == String(config.remoteLoggingUrl)) return;
+    Log::setMinimum(config.logLevel);
+    if (_url == config.remoteLoggingUrl) return;
     if (_requestActive) finishRequest(false);
     _url = config.remoteLoggingUrl;
     parseUrl();
@@ -83,6 +86,10 @@ void RemoteLogger::update(const SensorConfig& config)
     }
 
     if (_requestActive) {
+        if (_activeLevel < config.logLevel) {
+            finishRequest(true);
+            return;
+        }
         advanceRequest();
         return;
     }
@@ -94,12 +101,17 @@ void RemoteLogger::update(const SensorConfig& config)
         _dnsLookup = nullptr;
     }
     if (_retryPending && millis() - _retryStartedMs < RETRY_BACKOFF_MS) return;
+    while (_queueSize > 0 && _queue[_queueHead].level < config.logLevel) {
+        _queueHead = (_queueHead + 1) % QUEUE_CAPACITY;
+        --_queueSize;
+    }
     if (_queueSize > 0) startRequest();
 }
 
 void RemoteLogger::finishRequest(bool success)
 {
-    _client.stop();
+    if (_socket >= 0) close(_socket);
+    _socket = -1;
     _requestActive = false;
     _requestConnected = false;
     _activePayload = "";
@@ -115,30 +127,13 @@ void RemoteLogger::advanceRequest()
         return;
     }
     if (!_requestConnected) {
-        IPAddress address;
-        if (_dnsLookup) {
-            if (!_dnsLookup->complete.load(std::memory_order_acquire)) return;
-            address = _dnsLookup->address;
-            delete _dnsLookup;
-            _dnsLookup = nullptr;
-        } else {
-            address.fromString(_host.c_str());
-        }
-        // The IP overload avoids synchronous DNS. Unlike setTimeout(seconds),
-        // the third connect argument is explicitly in milliseconds.
-        const int32_t remaining = REQUEST_TIMEOUT_MS - elapsed;
-        const int32_t timeout = remaining < CONNECT_TIMEOUT_MS ? remaining : CONNECT_TIMEOUT_MS;
-        if (address == IPAddress() || !_client.connect(address, _port, timeout)) {
-            finishRequest(false);
-            return;
-        }
-        _requestConnected = true;
+        if (!advanceConnection()) finishRequest(false);
         return;
     }
     if (_writeOffset < _activePayload.length()) {
         // WiFiClient::write has its own repeated one-second select waits.
         // One nonblocking send per update keeps partial writes cooperative.
-        const int sent = send(_client.fd(), _activePayload.c_str() + _writeOffset,
+        const int sent = send(_socket, _activePayload.c_str() + _writeOffset,
                               _activePayload.length() - _writeOffset, MSG_DONTWAIT);
         if (sent > 0) _writeOffset += sent;
         else if (sent == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR))
@@ -147,11 +142,46 @@ void RemoteLogger::advanceRequest()
     }
     // Bound response work even if a server continuously streams data.
     char buffer[256];
-    const int received = recv(_client.fd(), buffer, sizeof(buffer), MSG_DONTWAIT);
+    const int received = recv(_socket, buffer, sizeof(buffer), MSG_DONTWAIT);
     if (received > 0) _responseReceived = true;
     else if (received == 0) finishRequest(_responseReceived);
     else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
         finishRequest(false);
+}
+
+bool RemoteLogger::advanceConnection()
+{
+    if (_socket < 0) {
+        IPAddress address;
+        if (_dnsLookup) {
+            if (!_dnsLookup->complete.load(std::memory_order_acquire)) return true;
+            address = _dnsLookup->address;
+            delete _dnsLookup;
+            _dnsLookup = nullptr;
+        } else {
+            address.fromString(_host.c_str());
+        }
+        if (address == IPAddress()) return false;
+        _socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (_socket < 0 || fcntl(_socket, F_SETFL, O_NONBLOCK) < 0) return false;
+        sockaddr_in remote = {};
+        remote.sin_family = AF_INET;
+        remote.sin_port = htons(_port);
+        remote.sin_addr.s_addr = static_cast<uint32_t>(address);
+        _requestConnected = connect(_socket, reinterpret_cast<sockaddr*>(&remote), sizeof(remote)) == 0;
+        return _requestConnected || errno == EINPROGRESS;
+    }
+
+    fd_set writable;
+    FD_ZERO(&writable);
+    FD_SET(_socket, &writable);
+    timeval poll = {};
+    const int ready = select(_socket + 1, nullptr, &writable, nullptr, &poll);
+    if (ready <= 0) return ready == 0 || errno == EINTR;
+    int error = 0;
+    socklen_t size = sizeof(error);
+    _requestConnected = getsockopt(_socket, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && error == 0;
+    return _requestConnected;
 }
 
 void RemoteLogger::parseUrl()
@@ -183,129 +213,86 @@ void RemoteLogger::onWifiConnected()
     if (_wifiStartupSent || !_enabled) return;
     _wifiStartupSent = true;
 
-    String message;
-    message.reserve(220);
-    message = "SYSTEM_START firmwareVersion=";
-    message += FIRMWARE_VERSION_STRING;
-    message += " deviceId=";
-    message += _identity.getDeviceId();
-    message += " resetReason=";
-    message += resetReasonName(esp_reset_reason());
-    message += " ipAddress=";
-    message += WiFi.localIP().toString();
-    message += " availableHeap=";
-    message += String(ESP.getFreeHeap());
+    LOG(INFO, "System", "SYSTEM_START firmwareVersion=%s deviceId=%s resetReason=%s ipAddress=%s availableHeap=%u",
+        FIRMWARE_VERSION_STRING, _identity.getDeviceId().c_str(), resetReasonName(esp_reset_reason()),
+        WiFi.localIP().toString().c_str(), static_cast<unsigned>(ESP.getFreeHeap()));
+}
 
-    Entry entry;
-    entry.level = "INFO";
-    entry.component = "System";
-    entry.message = message;
-
-    if (_queueSize < QUEUE_CAPACITY) {
-        const uint8_t pos = (_queueHead + _queueSize) % QUEUE_CAPACITY;
-        _queue[pos] = entry;
-        ++_queueSize;
+void RemoteLogger::publish(void* context, LogLevel level, const char* component, const char* message)
+{
+#ifdef ARDUINO
+    char line[Log::MESSAGE_CAPACITY + 64];
+    int length = snprintf(line, sizeof(line), "[%s] [%s] %.*s\n", logLevelName(level), component,
+                          static_cast<int>(Log::MESSAGE_CAPACITY - 1), message);
+    if (length > 0 && length < static_cast<int>(sizeof(line)) &&
+        Serial && Serial.availableForWrite() >= length) {
+        for (int i = 0; i < length - 1; ++i) {
+            if (static_cast<unsigned char>(line[i]) < 32) line[i] = ' ';
+        }
+        Serial.write(reinterpret_cast<const uint8_t*>(line), length);
     }
+#endif
+    static_cast<RemoteLogger*>(context)->enqueue(level, component, message);
 }
 
-void RemoteLogger::debug(const char* component, const char* message)
+void RemoteLogger::enqueue(LogLevel level, const char* component, const char* message)
 {
-    enqueue("DEBUG", component, message);
-}
-
-void RemoteLogger::info(const char* component, const char* message)
-{
-    enqueue("INFO", component, message);
-}
-
-void RemoteLogger::warning(const char* component, const char* message)
-{
-    enqueue("WARNING", component, message);
-}
-
-void RemoteLogger::error(const char* component, const char* message)
-{
-    enqueue("ERROR", component, message);
-}
-
-void RemoteLogger::critical(const char* component, const char* message)
-{
-    enqueue("CRITICAL", component, message);
-}
-
-void RemoteLogger::debugSerialLine(const char* component, const char* message)
-{
-    if (_extendedLogging) enqueue("DEBUG", component, message);
-}
-
-void RemoteLogger::enqueue(const char* level, const char* component, const char* message)
-{
-    if (!_enabled || level == nullptr || component == nullptr || message == nullptr) return;
-
+    if (!_enabled) return;
+    // Keep room for state changes even during a burst of wire diagnostics.
+    if (level == LogLevel::DEBUG && _queueSize >= QUEUE_CAPACITY / 2) return;
     if (_queueSize >= QUEUE_CAPACITY) {
-        _queue[_queueHead] = Entry();
         _queueHead = (_queueHead + 1) % QUEUE_CAPACITY;
         --_queueSize;
     }
 
-    const uint8_t pos = (_queueHead + _queueSize) % QUEUE_CAPACITY;
-    _queue[pos].level = level;
-    _queue[pos].component = component;
-    _queue[pos].message = message;
+    Entry& entry = _queue[(_queueHead + _queueSize) % QUEUE_CAPACITY];
+    entry.level = level;
+    entry.component = component;
+    entry.timestamp = time(nullptr);
+    snprintf(entry.message, sizeof(entry.message), "%s", message);
     ++_queueSize;
 }
 
-String RemoteLogger::escapeJson(const String& value) const
+void RemoteLogger::appendJson(String& out, const char* value)
 {
-    String out;
-    out.reserve(value.length() + 16);
-    for (size_t i = 0; i < value.length(); ++i) {
-        const char c = value[i];
-        if (c == '\\' || c == '"') out += '\\';
-        if (c == '\r') { out += "\\r"; continue; }
-        if (c == '\n') { out += "\\n"; continue; }
-        out += c;
+    for (const auto* c = reinterpret_cast<const unsigned char*>(value); *c; ++c) {
+        if (*c < 32) {
+            char escaped[7];
+            snprintf(escaped, sizeof(escaped), "\\u%04x", static_cast<unsigned>(*c));
+            out += escaped;
+        } else {
+            if (*c == '\\' || *c == '"') out += '\\';
+            out += static_cast<char>(*c);
+        }
     }
-    return out;
-}
-
-String RemoteLogger::utcTime() const
-{
-    time_t now = time(nullptr);
-    if (now < 1577836800) return "";
-
-    struct tm utc;
-    if (gmtime_r(&now, &utc) == nullptr) return "";
-    char buffer[21];
-    strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%SZ", &utc);
-    return String(buffer);
 }
 
 void RemoteLogger::startRequest()
 {
     const Entry& entry = _queue[_queueHead];
+    _activeLevel = entry.level;
 
-    String payload;
-    payload.reserve(384);
+    String& payload = _body;
+    payload.reserve(256 + strlen(entry.message));
     payload = "{\"application\":\"FermentationSensor\",\"version\":\"";
-    payload += escapeJson(FIRMWARE_VERSION_STRING);
+    appendJson(payload, FIRMWARE_VERSION_STRING);
     payload += "\",\"deviceId\":\"";
-    payload += escapeJson(_identity.getDeviceId());
+    appendJson(payload, _identity.getDeviceId().c_str());
     payload += "\",\"level\":\"";
-    payload += escapeJson(entry.level);
+    payload += logLevelName(entry.level);
     payload += "\",\"component\":\"";
-    payload += escapeJson(entry.component);
-
-    const String time = utcTime();
-    if (!time.isEmpty()) {
+    appendJson(payload, entry.component);
+    struct tm utc;
+    if (entry.timestamp >= 1577836800 && gmtime_r(&entry.timestamp, &utc)) {
+        char timestamp[21];
+        strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%SZ", &utc);
         payload += "\",\"_time\":\"";
-        payload += escapeJson(time);
+        payload += timestamp;
     }
     payload += "\",\"_msg\":\"";
-    payload += escapeJson(entry.message);
-    payload += "\"}";
+    appendJson(payload, entry.message);
+    payload += "\"}\n";
 
-    _queue[_queueHead] = Entry();
     _queueHead = (_queueHead + 1) % QUEUE_CAPACITY;
     --_queueSize;
 

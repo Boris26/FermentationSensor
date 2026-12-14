@@ -29,7 +29,7 @@ class NetworkDisconnectDiagnosticTests(unittest.TestCase):
         self.assertIn("WIFI_RSSI rssi=", NETWORK)
 
     def test_failed_wifi_connect_logs_native_status(self):
-        for token in ("WIFI_CONNECT_FAILED", "WIFI_CONNECT generation=", "fallback=",
+        for token in ("WIFI_CONNECT_FAILED", "WIFI_CONNECT generation=", "target_bssid=",
                       "WIFI_API operation=", "result=", "reason="):
             self.assertIn(token, NETWORK)
 
@@ -44,18 +44,14 @@ class NetworkDisconnectDiagnosticTests(unittest.TestCase):
         self.assertIn("ap.rssi>best.rssi", NETWORK)
 
     def test_slow_loop_log_has_requested_thresholds_and_components(self):
-        for token in ("loopDuration > 100", "loopDuration > 500",
-                      "loopDuration > 1000", "NetworkManager.update",
-                      "SensorSessionCoordinator.updateMeasurements", "PressureSensor.update",
-                      "RemoteLogger.update/WiFi notification", "TemperatureController.update",
-                      "Heating RemoteLogger"):
+        for token in ("loopDuration > 100", 'LOG(WARN, "Application", "SLOW_LOOP',
+                      'LOG(DEBUG, "Application"', "wifi=%lu", "logger=%lu", "control=%lu"):
             self.assertIn(token, APP)
 
     def test_moderate_slow_loop_logging_is_rate_limited(self):
         self.assertIn("SLOW_LOOP_DETAIL_LOG_INTERVAL_MS = 60000", APP)
-        self.assertIn("severeSlowLoop = loopDuration > 500", APP)
-        self.assertIn("lastModerateSlowLoopLogMs == 0", APP)
-        self.assertIn("severeSlowLoop || moderateSlowLoopDue", APP)
+        self.assertIn("lastSlowLoopLogMs == 0", APP)
+        self.assertIn("now - lastSlowLoopLogMs >= SLOW_LOOP_DETAIL_LOG_INTERVAL_MS", APP)
 
     def test_temperature_conversion_is_async_but_pressure_wait_is_known(self):
         self.assertIn("CONVERSION_MS = 750", TEMPERATURE)

@@ -3,6 +3,7 @@
 #include "app/FermentationSensorApplication.h"
 #include "config/Config.h"
 #include "config/BuildInfo.h"
+#include "network/Log.h"
 
 namespace
 {
@@ -48,7 +49,7 @@ FermentationSensorApplication::FermentationSensorApplication() :
     _sensorSession(
         _temperatureSensor, _pressureSensor, _measurementButton,
         _measurementSession, _temperaturePolicy, _measurementTransport,
-        _statusController, _serverClient, _remoteLogger, _temperatureController
+        _statusController, _serverClient, _temperatureController
     ),
     _maintenanceConsole(_storageMaintenance)
 {
@@ -68,11 +69,13 @@ void FermentationSensorApplication::printBootDiagnostics()
 
 void FermentationSensorApplication::begin()
 {
-    SerialLoggerOutputInstance.begin(&_remoteLogger);
+    Serial.setTxBufferSize(512);
     Serial.begin(SERIAL_BAUD_RATE);
     const unsigned long serialWaitStart = millis();
     while (!Serial && millis() - serialWaitStart < 3000) delay(10);
     printBootDiagnostics();
+    Serial.setTxTimeoutMs(0);
+    _remoteLogger.begin(SensorConfig::defaults());
     _statusController.begin();
     _flashStorage.begin();
     _deviceIdentity.begin();
@@ -85,7 +88,7 @@ void FermentationSensorApplication::begin()
     _measurementSequenceStore.begin();
     _measurementSequenceReady = _measurementSequenceAllocator.begin();
     if (!_measurementSequenceReady) {
-        Serial.println("MEASUREMENT_SEQUENCE_INITIALIZATION_FAILED");
+        LOG(ERROR, "Application", "MEASUREMENT_SEQUENCE_INITIALIZATION_FAILED");
         _errorLed.on();
         _maintenanceConsole.announceAvailable();
     }
@@ -93,20 +96,17 @@ void FermentationSensorApplication::begin()
     _temperatureSensorStore.begin();
     _gatewayEndpointStore.begin();
     _sensorSession.begin();
-    _flashStorage.debugPrintAll();
+    if (Log::enabled(LogLevel::DEBUG)) _flashStorage.debugPrintAll();
 
     const WifiCredentials storedCredentials = _wifiCredentialStore.load();
     if (storedCredentials.isValid()) {
-        Serial.print("Stored SSID: ");
-        Serial.println(storedCredentials.ssid);
         _networkManager.begin(storedCredentials);
         _configHttpServer.begin();
     } else {
-        Serial.println("No valid WiFi credentials stored.");
+        LOG(INFO, "Application", "Starting WiFi setup");
         _wifiSetupPortal.begin();
     }
-    Serial.print(DEVICE_ID);
-    Serial.println(" setup complete.");
+    LOG(INFO, "Application", "Setup complete");
 }
 
 void FermentationSensorApplication::update()
@@ -122,14 +122,7 @@ void FermentationSensorApplication::update()
     _networkManager.update();
     const unsigned long wifiMs = millis() - partStart;
     partStart = millis();
-    static bool wifiWasConnected = false;
-    const bool wifiConnected = _networkManager.isConnected();
-    if (wifiConnected) {
-        _remoteLogger.onWifiConnected();
-    } else if (wifiWasConnected) {
-        // Avoid duplicate WLAN disconnect logging through explicit and Serial bridge paths.
-    }
-    wifiWasConnected = wifiConnected;
+    if (_networkManager.isConnected()) _remoteLogger.onWifiConnected();
     _remoteLogger.update(_sensorConfigService.get());
     const unsigned long remoteLoggerMs = millis() - partStart;
     partStart = millis();
@@ -169,25 +162,6 @@ void FermentationSensorApplication::update()
     );
     const unsigned long temperatureControlMs = millis() - partStart;
     partStart = millis();
-    static bool lastLoggedHeating = false;
-    static HeatingSafetyReason lastLoggedReason = HeatingSafetyReason::NOT_STARTED;
-    const bool currentHeating = _temperatureController.isHeatingRequested();
-    const HeatingSafetyReason reason = _temperatureController.getSafetyReason();
-    if (currentHeating != lastLoggedHeating) {
-        if (currentHeating) _remoteLogger.info("Heating", "[SHADOW] Heizung EIN - Regelanforderung aktiv");
-        else _remoteLogger.info("Heating", "[SHADOW] Heizung AUS - Regelanforderung beendet");
-        lastLoggedHeating = currentHeating;
-    }
-    if (reason != lastLoggedReason) {
-        if (reason != HeatingSafetyReason::NONE) {
-            _remoteLogger.warning("Heating", "[SHADOW] Sicherheitsabschaltung / Regelbedingungen ungueltig");
-        } else if (lastLoggedReason != HeatingSafetyReason::NOT_STARTED) {
-            _remoteLogger.info("Heating", "[SHADOW] Gueltige Regelbedingungen wiederhergestellt");
-        }
-        lastLoggedReason = reason;
-    }
-    const unsigned long heatingLogMs = millis() - partStart;
-    partStart = millis();
     _statusController.update(
         _measurementSequenceReady, _sensorSession.sensorsReady()
     );
@@ -200,40 +174,17 @@ void FermentationSensorApplication::update()
     const unsigned long transportMs = millis() - partStart;
     const unsigned long loopDuration = millis() - loopStart;
 
-    static unsigned long lastModerateSlowLoopLogMs = 0;
+    static unsigned long lastSlowLoopLogMs = 0;
     const unsigned long now = millis();
-    const bool severeSlowLoop = loopDuration > 500;
-    const bool moderateSlowLoopDue =
-        loopDuration > 100 &&
-        (
-            lastModerateSlowLoopLogMs == 0 ||
-            now - lastModerateSlowLoopLogMs >= SLOW_LOOP_DETAIL_LOG_INTERVAL_MS
-        );
-
-    if (severeSlowLoop || moderateSlowLoopDue) {
-        if (!severeSlowLoop) {
-            lastModerateSlowLoopLogMs = now;
-        }
-
-        Serial.print('['); Serial.print(now);
-        Serial.print(" ms] SLOW_LOOP duration="); Serial.print(loopDuration);
-        Serial.print(" ms severity=");
-        Serial.println(loopDuration > 1000 ? ">1000ms" :
-            (loopDuration > 500 ? ">500ms" : ">100ms"));
-        Serial.print("  MaintenanceConsole.update: "); Serial.print(maintenanceMs); Serial.println(" ms");
-        Serial.print("  MeasurementButton.update: "); Serial.print(inputMs); Serial.println(" ms");
-        Serial.print("  NetworkManager.update: "); Serial.print(wifiMs); Serial.println(" ms");
-        Serial.print("  RemoteLogger.update/WiFi notification: "); Serial.print(remoteLoggerMs); Serial.println(" ms");
-        Serial.print("  WifiSetupPortal.update: "); Serial.print(portalMs); Serial.println(" ms");
-        Serial.print("  ServerClient/Gateway.update: "); Serial.print(socketMs); Serial.println(" ms");
-        Serial.print("  TemperatureController.gatewayInput: "); Serial.print(controlInputMs); Serial.println(" ms");
-        Serial.print("  ConfigHttpServer.update: "); Serial.print(configServerMs); Serial.println(" ms");
-        Serial.print("  SensorSessionCoordinator.updateMeasurements: "); Serial.print(temperatureMs); Serial.println(" ms");
-        Serial.print("  TemperatureController.update: "); Serial.print(temperatureControlMs); Serial.println(" ms");
-        Serial.print("  Heating RemoteLogger: "); Serial.print(heatingLogMs); Serial.println(" ms");
-        Serial.print("  StatusController.update: "); Serial.print(statusMs); Serial.println(" ms");
-        Serial.print("  Session/PressureSensor.update: "); Serial.print(sessionAndPressureMs); Serial.println(" ms");
-        Serial.print("  MeasurementTransport.update: "); Serial.print(transportMs); Serial.println(" ms");
+    if (loopDuration > 100 && (lastSlowLoopLogMs == 0 ||
+                               now - lastSlowLoopLogMs >= SLOW_LOOP_DETAIL_LOG_INTERVAL_MS)) {
+        lastSlowLoopLogMs = now;
+        LOG(WARN, "Application", "SLOW_LOOP duration=%lu ms", loopDuration);
+        LOG(DEBUG, "Application",
+            "SLOW_LOOP stages_ms maintenance=%lu input=%lu wifi=%lu logger=%lu portal=%lu websocket=%lu "
+            "control_input=%lu http=%lu temperature=%lu control=%lu status=%lu session_pressure=%lu transport=%lu",
+            maintenanceMs, inputMs, wifiMs, remoteLoggerMs, portalMs, socketMs, controlInputMs,
+            configServerMs, temperatureMs, temperatureControlMs, statusMs, sessionAndPressureMs, transportMs);
     }
 }
 

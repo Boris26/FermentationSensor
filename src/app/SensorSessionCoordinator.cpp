@@ -7,7 +7,7 @@
 #include "input/MeasurementButton.h"
 #include "network/TemperatureTransmissionPolicy.h"
 #include "network/ServerClient.h"
-#include "network/RemoteLogger.h"
+#include "network/Log.h"
 #include "control/TemperatureController.h"
 #include "sensors/PressureSensor.h"
 #include "sensors/TemperatureSensor.h"
@@ -36,12 +36,12 @@ SensorSessionCoordinator::SensorSessionCoordinator(
     MeasurementButton& button, MeasurementSession& session,
     TemperatureTransmissionPolicy& temperaturePolicy,
     MeasurementTransport& transport, StatusController& status,
-    ServerClient& serverClient, RemoteLogger& remoteLogger,
+    ServerClient& serverClient,
     TemperatureController& temperatureController
 ) : _temperatureSensor(temperatureSensor), _pressureSensor(pressureSensor),
     _button(button), _session(session), _temperaturePolicy(temperaturePolicy),
     _transport(transport), _status(status), _serverClient(serverClient),
-    _remoteLogger(remoteLogger), _temperatureController(temperatureController)
+    _temperatureController(temperatureController)
 {
 }
 
@@ -56,7 +56,8 @@ void SensorSessionCoordinator::initializeSessionIfSensorsReady()
 {
     const bool ready = _temperatureSensor.areAllSensorsConnected();
     if (!_sensorReadinessInitialized || ready != _sensorsReady) {
-        Serial.println(ready ? "Temperature sensors ready." : "Temperature sensors not ready.");
+        if (ready) LOG(INFO, "TemperatureSensor", "Temperature sensors ready.");
+        else LOG(WARN, "TemperatureSensor", "Temperature sensors not ready.");
         _sensorReadinessInitialized = true;
     }
     _sensorsReady = ready;
@@ -66,7 +67,7 @@ void SensorSessionCoordinator::initializeSessionIfSensorsReady()
         _sessionInitialized = true;
         _lastState = _session.getState();
         _status.showMeasurementState(_lastState);
-        Serial.println("Measurement session initialized.");
+        LOG(DEBUG, "MeasurementSession", "Measurement session initialized.");
     }
 }
 
@@ -236,12 +237,6 @@ void SensorSessionCoordinator::handleRegistrationEstablished()
     const MeasurementState current = _session.getState();
     if (publishMeasurementState(current, true)) {
         _serverClient.sendTemperatureRequestSupport();
-        Serial.print("Measurement runtime state resynchronized after registration: ");
-        switch (current) {
-            case MeasurementState::IDLE: Serial.println("IDLE"); break;
-            case MeasurementState::RUNNING: Serial.println("RUNNING"); break;
-            case MeasurementState::PAUSED: Serial.println("PAUSED"); break;
-        }
     }
 }
 
@@ -254,21 +249,18 @@ bool SensorSessionCoordinator::publishMeasurementState(
 
     _lastPublishedState = state;
     _hasPublishedState = true;
-    Serial.print("Measurement runtime state sent: ");
-    switch (state) {
-        case MeasurementState::IDLE: Serial.println("IDLE"); break;
-        case MeasurementState::RUNNING: Serial.println("RUNNING"); break;
-        case MeasurementState::PAUSED: Serial.println("PAUSED"); break;
-    }
+    LOG(DEBUG, "MeasurementSession", "Measurement runtime state sent: %s",
+        state == MeasurementState::IDLE ? "IDLE" : state == MeasurementState::RUNNING ? "RUNNING" : "PAUSED");
     return true;
 }
 
 void SensorSessionCoordinator::handleStopMeasurementRequests()
 {
     while (_serverClient.takeStopMeasurementRequest()) {
+        const bool changed = _session.getState() != MeasurementState::IDLE || !_serverClient.finishedBeerId().isEmpty();
         resetSessionRuntime(true);
         _serverClient.sendStopMeasurementAck();
-        Serial.println("Measurement session stopped.");
+        if (changed) LOG(INFO, "MeasurementSession", "Measurement session stopped.");
     }
 }
 
@@ -279,16 +271,14 @@ void SensorSessionCoordinator::handleMeasurementAssignments()
     while (_serverClient.takeMeasurementAssignment(beerId, acknowledgementRequired)) {
         applyMeasurementAssignment(beerId);
         if (acknowledgementRequired) _serverClient.sendAssignMeasurementAck(beerId);
-        Serial.println("Measurement assignment accepted.");
     }
 }
 
 void SensorSessionCoordinator::applyMeasurementAssignment(const String& beerId)
 {
     if (_serverClient.finishedBeerId() == beerId) return;
-    Serial.print("MEASUREMENT_ASSIGNMENT_CHANGED from=");
-    Serial.print(_serverClient.finishedBeerId());
-    Serial.print(" to="); Serial.println(beerId);
+    LOG(INFO, "MeasurementSession", "MEASUREMENT_ASSIGNMENT_CHANGED from=%s to=%s",
+        _serverClient.finishedBeerId().c_str(), beerId.c_str());
     // One existing reset path for both ASSIGN and registration reconciliation.
     resetSessionRuntime(true);
     if (!beerId.isEmpty()) _serverClient.assignFinishedBeerContext(beerId);
@@ -315,37 +305,25 @@ void SensorSessionCoordinator::resetSessionRuntime(bool clearAssignment)
 void SensorSessionCoordinator::publishTemperatureDiagnostics()
 {
     if (_temperatureSensor.hasAmbientDiagnosticUpdate()) {
-        const String sensorId = temperatureSensorIdString(_temperatureSensor.getAmbientSensorId());
         if (_temperatureSensor.isAmbientDiagnosticFailed()) {
-            String message = "TEMPERATURE_SENSOR_FAILED role=AMBIENT sensorId=";
-            message += sensorId;
-            if (_temperatureSensor.getAmbientDiagnosticError() != nullptr) {
-                message += " error=";
-                message += _temperatureSensor.getAmbientDiagnosticError();
-            }
-            _remoteLogger.error("TemperatureSensor", message.c_str());
+            const char* error = _temperatureSensor.getAmbientDiagnosticError();
+            LOG(ERROR, "TemperatureSensor", "TEMPERATURE_SENSOR_FAILED role=AMBIENT sensorId=%s error=%s",
+                temperatureSensorIdString(_temperatureSensor.getAmbientSensorId()).c_str(), error ? error : "unknown");
         } else {
-            String message = "TEMPERATURE_SENSOR_RECOVERED role=AMBIENT sensorId=";
-            message += sensorId;
-            _remoteLogger.info("TemperatureSensor", message.c_str());
+            LOG(INFO, "TemperatureSensor", "TEMPERATURE_SENSOR_RECOVERED role=AMBIENT sensorId=%s",
+                temperatureSensorIdString(_temperatureSensor.getAmbientSensorId()).c_str());
         }
         _temperatureSensor.acknowledgeAmbientDiagnosticUpdate();
     }
 
     if (_temperatureSensor.hasBeerDiagnosticUpdate()) {
-        const String sensorId = temperatureSensorIdString(_temperatureSensor.getBeerSensorId());
         if (_temperatureSensor.isBeerDiagnosticFailed()) {
-            String message = "TEMPERATURE_SENSOR_FAILED role=BEER sensorId=";
-            message += sensorId;
-            if (_temperatureSensor.getBeerDiagnosticError() != nullptr) {
-                message += " error=";
-                message += _temperatureSensor.getBeerDiagnosticError();
-            }
-            _remoteLogger.error("TemperatureSensor", message.c_str());
+            const char* error = _temperatureSensor.getBeerDiagnosticError();
+            LOG(ERROR, "TemperatureSensor", "TEMPERATURE_SENSOR_FAILED role=BEER sensorId=%s error=%s",
+                temperatureSensorIdString(_temperatureSensor.getBeerSensorId()).c_str(), error ? error : "unknown");
         } else {
-            String message = "TEMPERATURE_SENSOR_RECOVERED role=BEER sensorId=";
-            message += sensorId;
-            _remoteLogger.info("TemperatureSensor", message.c_str());
+            LOG(INFO, "TemperatureSensor", "TEMPERATURE_SENSOR_RECOVERED role=BEER sensorId=%s",
+                temperatureSensorIdString(_temperatureSensor.getBeerSensorId()).c_str());
         }
         _temperatureSensor.acknowledgeBeerDiagnosticUpdate();
     }

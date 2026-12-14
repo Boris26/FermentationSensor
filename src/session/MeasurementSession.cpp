@@ -1,5 +1,5 @@
 #include "session/MeasurementSession.h"
-#include "network/SerialLogger.h"
+#include "network/Log.h"
 
 #include <Arduino.h>
 
@@ -70,21 +70,15 @@ void MeasurementSession::setState(
 
     switch (_state) {
         case MeasurementState::IDLE:
-            Serial.println(
-                "Measurement state: IDLE"
-            );
+            LOG(INFO, "MeasurementSession", "Measurement state: IDLE");
             break;
 
         case MeasurementState::RUNNING:
-            Serial.println(
-                "Measurement state: RUNNING"
-            );
+            LOG(INFO, "MeasurementSession", "Measurement state: RUNNING");
             break;
 
         case MeasurementState::PAUSED:
-            Serial.println(
-                "Measurement state: PAUSED"
-            );
+            LOG(INFO, "MeasurementSession", "Measurement state: PAUSED");
             break;
     }
 }

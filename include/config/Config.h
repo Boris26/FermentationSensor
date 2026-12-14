@@ -4,7 +4,6 @@
 #include <stdint.h>
 #ifdef ARDUINO
 #include <Arduino.h>
-#include "network/SerialLogger.h"
 #endif
 #include "config/SensorConfig.h"
 

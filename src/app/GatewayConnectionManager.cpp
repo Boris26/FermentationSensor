@@ -1,3 +1,4 @@
+#include "network/Log.h"
 #include <Arduino.h>
 
 #include "app/GatewayConnectionManager.h"
@@ -62,7 +63,7 @@ void GatewayConnectionManager::update()
         _wifiWasConnected = true;
         const GatewayEndpoint cached = _endpointStore.load();
         if (cached.isValid()) {
-            Serial.println("Gateway: trying last-known endpoint cache first.");
+            LOG(DEBUG, "GatewayConnection", "Gateway: trying last-known endpoint cache first.");
             _serverClient.begin(cached);
             _endpointActive = true;
             _cachedEndpointPending = true;
@@ -71,7 +72,7 @@ void GatewayConnectionManager::update()
             // begin() performs one immediate connection attempt. Never call
             // ServerClient::update() again in the same application loop.
             if (_serverClient.failedConnectionCycles() >= 1) {
-                Serial.println("Gateway: endpoint failed; starting rediscovery.");
+                LOG(ERROR, "GatewayConnection", "Gateway: endpoint failed; starting rediscovery.");
                 _serverClient.stop();
                 _serverWasRegistered = false;
                 _endpointActive = false;
@@ -105,9 +106,7 @@ void GatewayConnectionManager::update()
             } else if (_serverClient.failedConnectionCycles() > failuresBefore) {
                 _nextServerUpdateMs =
                     millis() + _serverClient.currentReconnectDelayMs();
-                Serial.print("Gateway: socket retry guard delay=");
-                Serial.print(_serverClient.currentReconnectDelayMs());
-                Serial.println(" ms");
+                LOG(DEBUG, "GatewayConnection", "Gateway: socket retry guard delay=%lu ms", _serverClient.currentReconnectDelayMs());
             }
         }
 
@@ -122,7 +121,7 @@ void GatewayConnectionManager::update()
 
         const uint8_t failures = _serverClient.failedConnectionCycles();
         if (_cachedEndpointPending && failures >= 1) {
-            Serial.println("Gateway: endpoint failed; starting rediscovery.");
+            LOG(ERROR, "GatewayConnection", "Gateway: endpoint failed; starting rediscovery.");
             _serverClient.stop();
             _serverWasRegistered = false;
             _endpointActive = false;
@@ -130,7 +129,7 @@ void GatewayConnectionManager::update()
             _nextServerUpdateMs = 0;
             startDiscovery();
         } else if (failures >= WIFI_RECOVERY_FAILURE_THRESHOLD) {
-            Serial.println("Gateway: repeated TCP failures; escalating to WiFi reset.");
+            LOG(WARN, "GatewayConnection", "Gateway: repeated TCP failures; escalating to WiFi reset.");
             _serverClient.stop();
             _endpointActive = false;
             _wifiWasConnected = false;

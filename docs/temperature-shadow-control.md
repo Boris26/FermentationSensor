@@ -2,13 +2,13 @@
 
 ## Status
 
-Diese Firmware enthält ausschließlich eine simulierte Heizanforderung. `SerialHeatingActuator` gibt die Zustandsänderungen über Serial aus. Es gibt keine ESP-NOW-Kommunikation und keine reale Heizungsansteuerung.
+Diese Firmware enthält ausschließlich eine simulierte Heizanforderung. `SerialHeatingActuator` meldet den Initialzustand und Zustandsänderungen über das zentrale Logging. Es gibt keine ESP-NOW-Kommunikation und keine reale Heizungsansteuerung.
 
 ## Architektur
 
 - `TemperatureController` wertet Isttemperatur, Sollwert, Regelfreigabe, Hysterese, Schaltzeiten und Sicherheitszustände aus.
 - `IHeatingActuator` trennt die Regelungslogik vom Aktor.
-- `SerialHeatingActuator` ist der erste Aktor und kennzeichnet Ausgaben als `[Heating][SHADOW]`.
+- `SerialHeatingActuator` protokolliert `Heating ON` und `Heating OFF` auf `INFO` unter der Komponente `HeatingActuator`. Die Meldungen enthalten `mode=SHADOW physical_heating=false`.
 - `ServerClient` empfängt `TEMPERATURE_CONTROL_STATE` über die bestehende WebSocket-Verbindung.
 - `FermentationSensorApplication` führt den Controller unabhängig vom Messwert-Transfer aus.
 
@@ -40,7 +40,7 @@ Nach Neustart wird der Aktor einmalig AUS gesetzt. Es wird kein alter Steuerzust
 
 ## Logging
 
-Wichtige Zustands- und Sicherheitsereignisse werden über die bestehende `RemoteLogger`-Infrastruktur an VictoriaLogs gesendet. Serielle Aktorausgaben erfolgen ausschließlich bei Zustandsänderungen.
+Zustandswechsel und Sicherheitsereignisse werden unter `TemperatureController` protokolliert. Die Heizanforderung enthält den Grund für die jeweilige Änderung. Unveränderte Steuerfreigaben und Sperrgründe unterdrücken Wiederholungen. [Logging](logging.md)
 
 ## Validierung
 

@@ -1,3 +1,4 @@
+#include "network/Log.h"
 #include "network/ConfigHttpServer.h"
 #include "network/BoundedJson.h"
 #include "config/Config.h"
@@ -14,6 +15,12 @@ namespace {
 String jsonEscape(const String& input);
 constexpr uint16_t PORT = 80;
 constexpr size_t MAX_HEADERS = 1024, MAX_BODY = 2048, BYTE_BUDGET = 256;
+
+bool readLogLevel(BoundedJson::Value value, LogLevel& level)
+{
+    char name[6];
+    return value.copyString(name, sizeof(name)) && parseLogLevel(name, level);
+}
 
 bool parseConfig(const String& json, SensorConfig& config, String& error)
 {
@@ -42,8 +49,15 @@ bool parseConfig(const String& json, SensorConfig& config, String& error)
         BAD("diagnostics values must be JSON booleans");
     if (!root.member("remoteLoggingEnabled").boolean(candidate.remoteLoggingEnabled))
         BAD("remoteLoggingEnabled must be a JSON boolean");
-    if (!root.member("extendedRemoteLogging").boolean(candidate.extendedRemoteLogging))
-        BAD("extendedRemoteLogging must be a JSON boolean");
+    const auto level = root.member("logLevel");
+    const auto legacyExtended = root.member("extendedRemoteLogging");
+    if (level.exists()) {
+        if (!readLogLevel(level, candidate.logLevel)) BAD("logLevel must be DEBUG, INFO, WARN or ERROR");
+    } else if (legacyExtended.exists()) {
+        bool extended;
+        if (!legacyExtended.boolean(extended)) BAD("extendedRemoteLogging must be a JSON boolean");
+        candidate.logLevel = extended ? LogLevel::DEBUG : LogLevel::INFO;
+    }
     if (!root.member("remoteLoggingUrl").copyString(candidate.remoteLoggingUrl, sizeof(candidate.remoteLoggingUrl)))
         BAD("remoteLoggingUrl missing, invalid, or too long");
     if (!pressure.member("sampleIntervalMs").unsignedInteger(candidate.sampleIntervalMs) ||
@@ -103,7 +117,11 @@ String configJson(const SensorConfig& c)
     s += "},\"remoteLogging\":{\"enabled\":";
     s += c.remoteLoggingEnabled ? "true" : "false";
     s += ",\"url\":\"" + jsonEscape(c.remoteLoggingUrl) + "\"";
-    s += ",\"extended\":" + String(c.extendedRemoteLogging ? "true" : "false") + "}";
+    s += ",\"extended\":";
+    s += c.logLevel == LogLevel::DEBUG ? "true" : "false";
+    s += ",\"level\":\"";
+    s += logLevelName(c.logLevel);
+    s += "\"}";
     s += "}";
     return s;
 }
@@ -277,7 +295,7 @@ void ConfigHttpServer::begin() {}
 void ConfigHttpServer::update()
 {
     if (WiFi.status() != WL_CONNECTED) { if (_started) { _server.end(); _started = false; resetClient(); } return; }
-    if (!_started) { _server.begin(); _started = true; Serial.print("CONFIG_HTTP_SERVER_STARTED,"); Serial.print(WiFi.localIP()); Serial.print(','); Serial.println(PORT); }
+    if (!_started) { _server.begin(); _started = true; LOG(INFO, "Configuration", "CONFIG_HTTP_SERVER_STARTED,%s,%u", WiFi.localIP().toString().c_str(), static_cast<unsigned>(PORT)); }
     if (!_client) { _client = _server.available(); if (_client) _lastActivityMs = millis(); return; }
     size_t budget = BYTE_BUDGET;
     while (budget-- && _client.available()) {
@@ -318,9 +336,25 @@ void ConfigHttpServer::processRequest()
         } else {
             respond(200,"application/json","{\"success\":true,\"changed\":true}");
         }
+    } else if (request == "PUT /api/log-level") {
+        BoundedJson::Document document;
+        SensorConfig candidate = _config.get();
+        if (!document.parse(_body.c_str(), _body.length(), MAX_BODY) ||
+            !document.root().isObject() || document.tokenCount() != 3 ||
+            !readLogLevel(document.root().member("level"), candidate.logLevel)) {
+            respond(400, "application/json", "{\"success\":false,\"error\":\"level must be DEBUG, INFO, WARN or ERROR\"}");
+        } else {
+            const char* error = nullptr;
+            const auto result = _config.update(candidate, error);
+            if (result == SensorConfigUpdateResult::STORAGE_ERROR)
+                respond(500, "application/json", "{\"success\":false,\"error\":\"storage verification failed\"}");
+            else
+                respond(200, "application/json", result == SensorConfigUpdateResult::CHANGED ?
+                    "{\"success\":true,\"changed\":true}" : "{\"success\":true,\"changed\":false}");
+        }
     } else if (request == "POST /api/config") {
         if (_session.getState() != MeasurementState::IDLE) { respond(409,"application/json","{\"success\":false,\"error\":\"measurement session must be IDLE\"}"); return; }
-        SensorConfig candidate = SensorConfig::defaults(); String parseError;
+        SensorConfig candidate = _config.get(); String parseError;
         if (!parseConfig(_body,candidate,parseError)) { respond(400,"application/json",String("{\"success\":false,\"error\":\"") + jsonEscape(parseError) + "\"}"); return; }
         const char* error = nullptr; auto result = _config.update(candidate,error);
         if (result == SensorConfigUpdateResult::STORAGE_ERROR) respond(500,"application/json","{\"success\":false,\"error\":\"storage verification failed\"}");

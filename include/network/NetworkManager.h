@@ -29,6 +29,9 @@ private:
     bool currentAp(wifi_ap_record_t& ap) const;
     bool same(const uint8_t* a,const uint8_t* b) const;
     void keep(uint32_t now);
+    bool _recoveryBlockedLogged = false;
+    bool _hasLastConnectedAp = false;
+    uint8_t _lastConnectedBssid[6] = {};
     WifiCredentials _credentials;
     WifiScanSession _scan;
     State _state=State::Offline;

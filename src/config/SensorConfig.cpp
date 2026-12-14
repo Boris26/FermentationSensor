@@ -22,7 +22,7 @@ SensorConfig SensorConfig::defaults()
     c.bubbleActivityWindowMs = DEFAULT_ACTIVITY_WINDOW_MS;
     c.temperatureSendDeltaC = DEFAULT_TEMPERATURE_SEND_DELTA_C;
     c.remoteLoggingEnabled = DEFAULT_REMOTE_LOGGING_ENABLED;
-    c.extendedRemoteLogging = DEFAULT_EXTENDED_REMOTE_LOGGING;
+    c.logLevel = DEFAULT_LOG_LEVEL;
     strncpy(c.remoteLoggingUrl, DEFAULT_REMOTE_LOGGING_URL, sizeof(c.remoteLoggingUrl) - 1);
     c.remoteLoggingUrl[sizeof(c.remoteLoggingUrl) - 1] = '\0';
     c.temperatureHysteresisC = DEFAULT_TEMPERATURE_HYSTERESIS_C;
@@ -47,9 +47,10 @@ bool SensorConfig::validate(const char*& error) const
     REQUIRE(std::isfinite(baselineTrackingAlpha) && baselineTrackingAlpha > 0 && baselineTrackingAlpha < 1, "baselineTrackingAlpha must be finite and between 0 and 1");
     REQUIRE(bubbleActivityWindowMs > 0 && bubbleActivityWindowMs <= 3600000, "windowMs must be 1..3600000");
     REQUIRE(std::isfinite(temperatureSendDeltaC) && temperatureSendDeltaC > 0 && temperatureSendDeltaC <= 50, "sendDeltaC must be finite and 0..50");
+    REQUIRE(logLevel <= LogLevel::ERROR, "invalid log level");
     REQUIRE(remoteLoggingUrl[0] != '\0', "remoteLoggingUrl must not be empty");
     REQUIRE(std::strncmp(remoteLoggingUrl, "http://", 7) == 0, "remoteLoggingUrl must use http://");
-    REQUIRE(std::strlen(remoteLoggingUrl) < REMOTE_LOGGING_URL_LENGTH, "remoteLoggingUrl is too long");
+    REQUIRE(std::memchr(remoteLoggingUrl, '\0', REMOTE_LOGGING_URL_LENGTH) != nullptr, "remoteLoggingUrl is too long");
     REQUIRE(std::isfinite(temperatureHysteresisC) && temperatureHysteresisC >= 0.1f && temperatureHysteresisC <= 5.0f, "temperatureHysteresisC must be finite and 0.1..5.0");
     REQUIRE(minimumHeatingOnTimeSeconds <= 86400, "minimumHeatingOnTimeSeconds must be 0..86400");
     REQUIRE(minimumHeatingOffTimeSeconds <= 86400, "minimumHeatingOffTimeSeconds must be 0..86400");
@@ -72,7 +73,7 @@ bool SensorConfig::operator==(const SensorConfig& other) const
         bubbleActivityWindowMs == other.bubbleActivityWindowMs &&
         temperatureSendDeltaC == other.temperatureSendDeltaC &&
         remoteLoggingEnabled == other.remoteLoggingEnabled &&
-        extendedRemoteLogging == other.extendedRemoteLogging &&
+        logLevel == other.logLevel &&
         std::strcmp(remoteLoggingUrl, other.remoteLoggingUrl) == 0 &&
         temperatureHysteresisC == other.temperatureHysteresisC &&
         minimumHeatingOnTimeSeconds == other.minimumHeatingOnTimeSeconds &&

@@ -21,7 +21,7 @@ int main(){FlashStorage flash;TemperatureSensorStore store(flash);store.begin();
 class TemperatureStoreValidation(unittest.TestCase):
  def test_invalid_duplicate_and_unreadable_persisted_assignments(self):
   with tempfile.TemporaryDirectory() as temp:
-   p=Path(temp);stubs={'Arduino.h':STUBS['Arduino.h'],'network/SerialLogger.h':'#pragma once\n','storage/FlashStorage.h':r'''
+   p=Path(temp);stubs={'Arduino.h':STUBS['Arduino.h'],'storage/FlashStorage.h':r'''
 #pragma once
 #include <cstring>
 #include <stdint.h>

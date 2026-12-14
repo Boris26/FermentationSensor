@@ -1,3 +1,4 @@
+#include "network/Log.h"
 #include "storage/MeasurementSequenceStore.h"
 
 #include <Arduino.h>
@@ -12,7 +13,7 @@ MeasurementSequenceStore::MeasurementSequenceStore(FlashStorage& storage)
 bool MeasurementSequenceStore::begin()
 {
     _initialized = true;
-    Serial.println("MeasurementSequenceStore: ready.");
+    LOG(DEBUG, "Storage", "MeasurementSequenceStore: ready.");
     return true;
 }
 
@@ -30,7 +31,7 @@ MeasurementSequenceLoadResult MeasurementSequenceStore::load(
         stored.magic != STORAGE_MAGIC ||
         stored.version != STORAGE_VERSION ||
         !isValidNextBlockStart(stored.nextBlockStart)) {
-        Serial.println("MeasurementSequenceStore: invalid persistent state.");
+        LOG(WARN, "Storage", "MeasurementSequenceStore: invalid persistent state.");
         return MeasurementSequenceLoadResult::INVALID;
     }
 

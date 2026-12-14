@@ -94,6 +94,9 @@ private:
 
     void handleIncomingMessages();
 
+    bool _invalidMessageLogged = false;
+    unsigned long _lastInvalidMessageMs = 0;
+    void logInvalidMessage(const char* reason);
     void handleMessage(
         const String& message
     );

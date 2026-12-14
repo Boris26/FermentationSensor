@@ -51,10 +51,6 @@ class StatusController { public: void showMeasurementState(MeasurementState) {} 
 #pragma once
 class TemperatureController { public: void clearControlState() {} };
 ''',
-    "network/RemoteLogger.h": r'''
-#pragma once
-class RemoteLogger { public: void error(const char*,const char*) {} void info(const char*,const char*) {} };
-''',
     "network/ServerClient.h": r'''
 #pragma once
 #include "Arduino.h"
@@ -104,7 +100,6 @@ HARNESS = r'''
 #include "app/StatusController.h"
 #include "input/MeasurementButton.h"
 #include "network/ServerClient.h"
-#include "network/RemoteLogger.h"
 #include "network/TemperatureTransmissionPolicy.h"
 #include "control/TemperatureController.h"
 #include <cassert>
@@ -133,10 +128,9 @@ struct Fixture {
     ServerClient server;
     MeasurementTransport transport{server,outbox,pressure,sequences};
     StatusController status;
-    RemoteLogger logger;
     TemperatureController controller;
     SensorSessionCoordinator coordinator{temperature,pressure,button,session,policy,
-        transport,status,server,logger,controller};
+        transport,status,server,controller};
     void update() {
         auto time=nowMs;
         coordinator.updateMeasurements(true);

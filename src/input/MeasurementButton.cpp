@@ -1,5 +1,5 @@
 #include "input/MeasurementButton.h"
-#include "network/SerialLogger.h"
+#include "network/Log.h"
 
 MeasurementButton::MeasurementButton(uint8_t pin)
     : _pin(pin)
@@ -13,7 +13,7 @@ void MeasurementButton::begin()
     _lastReading = digitalRead(_pin);
     _stableState = _lastReading;
 
-    Serial.println("MeasurementButton: initialized.");
+    LOG(DEBUG, "MeasurementButton", "MeasurementButton: initialized.");
 }
 
 void MeasurementButton::update()

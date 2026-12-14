@@ -39,7 +39,6 @@ struct SerialStub {
 };
 extern SerialStub Serial;
 ''',
-    "network/SerialLogger.h": '#pragma once\n',
     "Wire.h": r'''
 #pragma once
 #include <cstddef>

@@ -181,8 +181,8 @@ class PressureBubbleDetectorTests(unittest.TestCase):
         self.assertIn("_pressureSensor.onSessionPaused();", flow)
 
     def test_diagnostics_and_gateway_protocol_are_separate(self):
-        self.assertIn('Serial.print("PRESSURE_CALIBRATED,baseline=");', PRESSURE)
-        self.assertIn('Serial.print("BUBBLE,");', PRESSURE)
+        self.assertIn('LOG(INFO, "BubbleDetector", "PRESSURE_CALIBRATED,baseline=', PRESSURE)
+        self.assertIn('LOG(DEBUG, "BubbleDetector", "BUBBLE,', PRESSURE)
         self.assertNotIn("BUBBLE,", CLIENT)
         self.assertNotIn("PRESSURE_CALIBRATED", CLIENT)
 

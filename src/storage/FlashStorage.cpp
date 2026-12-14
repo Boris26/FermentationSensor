@@ -1,4 +1,4 @@
-#include "network/SerialLogger.h"
+#include "network/Log.h"
 #include "storage/FlashStorage.h"
 
 #include <cstring>
@@ -27,8 +27,8 @@ bool FlashStorage::begin()
 {
     if (_ready) return true;
     _ready = _preferences.begin(NVS_NAMESPACE, false);
-    Serial.println(_ready ? "FlashStorage: ESP32 NVS ready."
-                          : "FlashStorage: unable to open ESP32 NVS.");
+    if (_ready) LOG(DEBUG, "Storage", "FlashStorage: ESP32 NVS ready.");
+    else LOG(ERROR, "Storage", "FlashStorage: unable to open ESP32 NVS.");
     return _ready;
 }
 
@@ -83,7 +83,7 @@ bool FlashStorage::clearAll() { return factoryReset(); }
 bool FlashStorage::factoryReset()
 {
     if (!_ready) return false;
-    Serial.println("FlashStorage: clearing ESP32 NVS namespace...");
+    LOG(INFO, "Storage", "FlashStorage: clearing ESP32 NVS namespace...");
     return _preferences.clear();
 }
 
@@ -99,12 +99,8 @@ bool FlashStorage::clearWifi()
 
 void FlashStorage::debugPrintAll()
 {
-    Serial.println("========== ESP32 NVS ==========");
     for (const char* key : APPLICATION_KEYS) {
         if (!exists(key)) continue;
-        Serial.print(key);
-        Serial.print(",bytes=");
-        Serial.println(_preferences.getBytesLength(nvsKey(key).c_str()));
+        LOG(DEBUG, "Storage", "NVS key=%s bytes=%u", key, static_cast<unsigned>(_preferences.getBytesLength(nvsKey(key).c_str())));
     }
-    Serial.println("================================");
 }

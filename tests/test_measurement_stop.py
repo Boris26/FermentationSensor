@@ -20,9 +20,11 @@ class MeasurementStopTests(unittest.TestCase):
             harness.write_text(textwrap.dedent("""
                 #include "session/MeasurementSession.h"
                 #include "Arduino.h"
+                #include "network/Log.h"
                 #include <cassert>
                 HostSerial Serial;
                 int main() {
+                    Log::output().sink = [](void*, LogLevel, const char*, const char* message) { Serial.println(message); };
                     MeasurementSession session;
                     session.begin();
                     session.stop();
@@ -46,7 +48,6 @@ class MeasurementStopTests(unittest.TestCase):
             subprocess.run([
                 "g++", "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "tests/support/arduino"), "-I", str(ROOT / "include"), str(harness),
-                str(ROOT / "tests/support/arduino/SerialLoggerStub.cpp"),
                 str(ROOT / "src/session/MeasurementSession.cpp"), "-o", str(executable)
             ], check=True)
             subprocess.run([str(executable)], check=True)

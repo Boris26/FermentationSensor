@@ -3,7 +3,7 @@
 #include "app/MeasurementTransport.h"
 #include "network/MeasurementOutbox.h"
 #include "network/ServerClient.h"
-#include "network/SerialLogger.h"
+#include "network/Log.h"
 #include "sensors/PressureSensor.h"
 
 namespace
@@ -30,23 +30,16 @@ void MeasurementTransport::printOverflowIfChanged(
 ) const
 {
     if (_outbox.droppedCount() == previousDroppedCount) return;
-    Serial.print("MEASUREMENT_OUTBOX_OVERFLOW,");
-    Serial.print(measurementTypeName(_outbox.lastDroppedType()));
-    Serial.print(',');
-    Serial.print(_outbox.lastDroppedSequence());
-    Serial.print(',');
-    Serial.println(_outbox.droppedCount());
+    LOG(WARN, "MeasurementTransport", "MEASUREMENT_OUTBOX_OVERFLOW,%s,%lu,%lu",
+        measurementTypeName(_outbox.lastDroppedType()), static_cast<unsigned long>(_outbox.lastDroppedSequence()),
+        static_cast<unsigned long>(_outbox.droppedCount()));
 }
 
 void MeasurementTransport::printBuffered() const
 {
     const OutboxEntry& entry = _outbox.back();
-    Serial.print("MEASUREMENT_BUFFERED,");
-    Serial.print(measurementTypeName(entry.type));
-    Serial.print(',');
-    Serial.print(entry.sequence);
-    Serial.print(',');
-    Serial.println(_outbox.size());
+    LOG(DEBUG, "MeasurementTransport", "MEASUREMENT_BUFFERED,%s,%lu,%u",
+        measurementTypeName(entry.type), static_cast<unsigned long>(entry.sequence), static_cast<unsigned>(_outbox.size()));
 }
 
 bool MeasurementTransport::bufferTemperature(
@@ -114,10 +107,9 @@ void MeasurementTransport::resetRuntimeState()
 {
     if (!_outbox.empty()) {
         // A bounded summary avoids a long serial burst for a full outbox.
-        Serial.print("MEASUREMENT_OUTBOX_DISCARDED warning reason=session_reset count=");
-        Serial.print(_outbox.size());
-        Serial.print(" firstSequence="); Serial.print(_outbox.front().sequence);
-        Serial.print(" lastSequence="); Serial.println(_outbox.back().sequence);
+        LOG(WARN, "MeasurementTransport", "MEASUREMENT_OUTBOX_DISCARDED reason=session_reset count=%u firstSequence=%lu lastSequence=%lu",
+            static_cast<unsigned>(_outbox.size()), static_cast<unsigned long>(_outbox.front().sequence),
+            static_cast<unsigned long>(_outbox.back().sequence));
     }
     _outbox.resetRuntimeState();
     _reportedBubbleWindowDrops = 0;
@@ -129,26 +121,21 @@ void MeasurementTransport::update(bool sequenceReady)
     uint32_t acknowledgedSequence = 0;
     if (_serverClient.takeMeasurementAcknowledgement(acknowledgedSequence)) {
         if (_outbox.acknowledge(acknowledgedSequence)) {
-            Serial.print("MEASUREMENT_ACK,");
-            Serial.print(acknowledgedSequence);
-            Serial.print(',');
-            Serial.println(_outbox.size());
+            LOG(DEBUG, "MeasurementTransport", "MEASUREMENT_ACK,%lu,%u",
+                static_cast<unsigned long>(acknowledgedSequence), static_cast<unsigned>(_outbox.size()));
         } else {
-            Serial.print("MEASUREMENT_ACK_IGNORED,");
-            Serial.println(acknowledgedSequence);
+            LOG(DEBUG, "MeasurementTransport", "MEASUREMENT_ACK_IGNORED,%lu", static_cast<unsigned long>(acknowledgedSequence));
         }
     }
 
     const uint32_t droppedWindows = _pressureSensor.droppedBubbleActivityWindowCount();
     if (droppedWindows != _reportedBubbleWindowDrops) {
-        Serial.print("BUBBLE_WINDOW_OVERFLOW,");
-        Serial.println(droppedWindows);
+        LOG(WARN, "BubbleDetector", "BUBBLE_WINDOW_OVERFLOW,%lu", static_cast<unsigned long>(droppedWindows));
         _reportedBubbleWindowDrops = droppedWindows;
     }
     const uint32_t unobservedWindows = _pressureSensor.unobservedBubbleActivityWindowCount();
     if (unobservedWindows != _reportedUnobservedWindows) {
-        Serial.print("BUBBLE_WINDOW_UNOBSERVED,");
-        Serial.println(unobservedWindows);
+        LOG(WARN, "BubbleDetector", "BUBBLE_WINDOW_UNOBSERVED,%lu", static_cast<unsigned long>(unobservedWindows));
         _reportedUnobservedWindows = unobservedWindows;
     }
 
@@ -179,11 +166,8 @@ void MeasurementTransport::update(bool sequenceReady)
     const bool retry = _outbox.isRetry();
     if (_serverClient.sendMeasurement(pending, static_cast<uint32_t>(now))) {
         _outbox.recordSuccessfulSend(now);
-        Serial.print(retry ? "MEASUREMENT_RETRY," : "MEASUREMENT_SENT,");
-        Serial.print(measurementTypeName(pending.type));
-        Serial.print(',');
-        Serial.print(pending.sequence);
-        Serial.print(',');
-        Serial.println(pending.ageSeconds(static_cast<uint32_t>(now)));
+        LOG(DEBUG, "MeasurementTransport", "%s%s,%lu,%lu", retry ? "MEASUREMENT_RETRY," : "MEASUREMENT_SENT,",
+            measurementTypeName(pending.type), static_cast<unsigned long>(pending.sequence),
+            static_cast<unsigned long>(pending.ageSeconds(static_cast<uint32_t>(now))));
     }
 }

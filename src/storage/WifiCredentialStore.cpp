@@ -1,5 +1,5 @@
 #include "storage/WifiCredentialStore.h"
-#include "network/SerialLogger.h"
+#include "network/Log.h"
 
 #include <Arduino.h>
 
@@ -23,9 +23,7 @@ bool WifiCredentialStore::begin()
 {
     _initialized = true;
 
-    Serial.println(
-        "WifiCredentialStore: ready."
-    );
+    LOG(DEBUG, "Storage", "WifiCredentialStore: ready.");
 
     return true;
 }
@@ -40,9 +38,7 @@ bool WifiCredentialStore::hasCredentials() const
 WifiCredentials WifiCredentialStore::load() const
 {
     if (!_initialized) {
-        Serial.println(
-            "WifiCredentialStore: not initialized."
-        );
+        LOG(ERROR, "Storage", "WifiCredentialStore: not initialized.");
 
         return WifiCredentials{};
     }
@@ -60,9 +56,7 @@ WifiCredentials WifiCredentialStore::load() const
             sizeof(stored)
         )
     ) {
-        Serial.println(
-            "WifiCredentialStore: failed to load credentials."
-        );
+        LOG(ERROR, "Storage", "WifiCredentialStore: failed to load credentials.");
 
         return WifiCredentials{};
     }
@@ -72,9 +66,7 @@ WifiCredentials WifiCredentialStore::load() const
         stored.ssid[MAX_SSID_LENGTH] != '\0' ||
         stored.password[MAX_PASSWORD_LENGTH] != '\0'
     ) {
-        Serial.println(
-            "WifiCredentialStore: stored credentials are invalid."
-        );
+        LOG(WARN, "Storage", "WifiCredentialStore: stored credentials are invalid.");
 
         return WifiCredentials{};
     }
@@ -84,17 +76,12 @@ WifiCredentials WifiCredentialStore::load() const
     credentials.password = String(stored.password);
 
     if (!isValid(credentials)) {
-        Serial.println(
-            "WifiCredentialStore: stored credential lengths are invalid."
-        );
+        LOG(WARN, "Storage", "WifiCredentialStore: stored credential lengths are invalid.");
 
         return WifiCredentials{};
     }
 
-    Serial.print(
-        "WifiCredentialStore: credentials loaded for "
-    );
-    Serial.println(credentials.ssid);
+    LOG(DEBUG, "Storage", "WiFi settings loaded");
 
     return credentials;
 }
@@ -108,9 +95,7 @@ bool WifiCredentialStore::save(
         !_initialized ||
         !isValid(credentials)
     ) {
-        Serial.println(
-            "WifiCredentialStore: invalid credentials."
-        );
+        LOG(WARN, "Storage", "WifiCredentialStore: invalid credentials.");
 
         return false;
     }
@@ -134,17 +119,12 @@ bool WifiCredentialStore::save(
             sizeof(stored)
         )
     ) {
-        Serial.println(
-            "WifiCredentialStore: failed to save credentials."
-        );
+        LOG(ERROR, "Storage", "WifiCredentialStore: failed to save credentials.");
 
         return false;
     }
 
-    Serial.print(
-        "WifiCredentialStore: credentials saved for "
-    );
-    Serial.println(credentials.ssid);
+    LOG(INFO, "Storage", "WiFi settings saved");
 
     return true;
 }
@@ -157,16 +137,12 @@ bool WifiCredentialStore::clear()
     }
 
     if (_storage.exists(WIFI_CONFIG_KEY) && !_storage.remove(WIFI_CONFIG_KEY)) {
-        Serial.println(
-            "WifiCredentialStore: failed to clear credentials."
-        );
+        LOG(ERROR, "Storage", "WifiCredentialStore: failed to clear credentials.");
 
         return false;
     }
 
-    Serial.println(
-        "WifiCredentialStore: credentials cleared."
-    );
+    LOG(INFO, "Storage", "WifiCredentialStore: credentials cleared.");
 
     return true;
 }

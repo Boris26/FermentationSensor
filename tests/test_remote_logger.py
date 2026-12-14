@@ -54,23 +54,13 @@ public:
         if (sscanf(text, "%u.%u.%u.%u", &a,&b,&c,&d) != 4) return false;
         value = (a<<24)|(b<<16)|(c<<8)|d; return true;
     }
+    explicit operator uint32_t() const { return value; }
     bool operator==(const IPAddress& b) const { return value == b.value; }
     String toString() const { return "192.0.2.1"; }
 };
 constexpr int WL_CONNECTED = 3;
-extern int wifiStatus, connectCalls, connectTimeout, stopCalls;
-extern unsigned long connectDuration;
-extern bool connectResult, dnsResult;
-class WiFiClient {
-public:
-    int connect(IPAddress, uint16_t, int32_t timeout) {
-        ++connectCalls; connectTimeout = timeout;
-        clockMs += connectDuration; return connectResult;
-    }
-    void stop() { ++stopCalls; }
-    int fd() const { return 7; }
-    // Deliberately no setTimeout/print/write: they must not be used here.
-};
+extern int wifiStatus;
+extern bool dnsResult;
 struct Wifi {
     int status() { return wifiStatus; }
     IPAddress localIP() { return IPAddress(); }
@@ -83,9 +73,10 @@ extern Wifi WiFi;
 ''',
     "config/SensorConfig.h": r'''
 #pragma once
+#include "config/LogLevel.h"
 struct SensorConfig {
     bool remoteLoggingEnabled = true;
-    bool extendedRemoteLogging = true;
+    LogLevel logLevel = LogLevel::INFO;
     char remoteLoggingUrl[128] = "http://192.0.2.1:9428/insert/jsonline";
 };
 ''',
@@ -115,8 +106,21 @@ inline void vTaskDelete(void*) {}
 ''',
     "lwip/sockets.h": r'''
 #pragma once
-#include <sys/types.h>
-constexpr int MSG_DONTWAIT = 0x40;
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <unistd.h>
+int loggerSocket(int, int, int);
+int loggerFcntl(int, int, int);
+int loggerConnect(int, const sockaddr*, socklen_t);
+int loggerSelect(int, fd_set*, fd_set*, fd_set*, timeval*);
+int loggerGetsockopt(int, int, int, void*, socklen_t*);
+int loggerClose(int);
+#define socket loggerSocket
+#define fcntl loggerFcntl
+#define connect loggerConnect
+#define select loggerSelect
+#define getsockopt loggerGetsockopt
+#define close loggerClose
 ssize_t loggerSend(int, const void*, size_t, int);
 ssize_t loggerRecv(int, void*, size_t, int);
 #define send loggerSend
@@ -134,16 +138,44 @@ HARNESS = r'''
 #include <cstring>
 #include <algorithm>
 #include <climits>
-unsigned long clockMs = 0, connectDuration = 0;
+unsigned long clockMs = 0;
 Esp ESP;
 Wifi WiFi;
-int wifiStatus = WL_CONNECTED, connectCalls = 0, connectTimeout = 0, stopCalls = 0;
-bool connectResult = true, dnsResult = true, taskCreationSucceeds = true;
+extern "C" time_t time(time_t* out) noexcept { if (out) *out = 1800000000; return 1800000000; }
+int wifiStatus = WL_CONNECTED, connectCalls = 0, pollCalls = 0;
+bool connectResult = true, connecting = false, connectReady = false, dnsResult = true, taskCreationSucceeds = true;
 void (*pendingTask)(void*) = nullptr;
 void* pendingArgument = nullptr;
 int sendMode = 0, recvMode = 0, recvCalls = 0;
 size_t sendChunk = 100000;
 std::string wire;
+int loggerSocket(int domain, int type, int protocol) {
+    assert(domain == AF_INET && type == SOCK_STREAM && protocol == IPPROTO_TCP);
+    return 7;
+}
+int loggerFcntl(int fd, int command, int flags) {
+    assert(fd == 7 && command == F_SETFL && flags == O_NONBLOCK);
+    return 0;
+}
+int loggerConnect(int fd, const sockaddr* address, socklen_t size) {
+    assert(fd == 7 && address->sa_family == AF_INET && size == sizeof(sockaddr_in));
+    ++connectCalls;
+    if (connecting) { errno = EINPROGRESS; return -1; }
+    errno = ECONNREFUSED;
+    return connectResult ? 0 : -1;
+}
+int loggerSelect(int count, fd_set*, fd_set* writable, fd_set*, timeval* timeout) {
+    assert(count == 8 && FD_ISSET(7, writable));
+    assert(timeout->tv_sec == 0 && timeout->tv_usec == 0);
+    ++pollCalls;
+    return connectReady ? 1 : 0;
+}
+int loggerGetsockopt(int fd, int level, int name, void* value, socklen_t* size) {
+    assert(fd == 7 && level == SOL_SOCKET && name == SO_ERROR && *size == sizeof(int));
+    *static_cast<int*>(value) = connectResult ? 0 : ECONNREFUSED;
+    return 0;
+}
+int loggerClose(int fd) { assert(fd == 7); return 0; }
 ssize_t loggerSend(int, const void* data, size_t size, int flags) {
     assert(flags == MSG_DONTWAIT);
     if (sendMode) { errno = sendMode; return -1; }
@@ -170,8 +202,28 @@ int main(int argc, char** argv) {
         std::strcpy(config.remoteLoggingUrl, "http://logs.example:9428/insert/jsonline");
     if (scenario == "rollover") clockMs = ULONG_MAX - 1000;
     logger.begin(config);
-    logger.info("Test", "hello\nworld");
-    logger.info("Test", "next");
+    if (scenario == "levels") {
+        int formatted = 0;
+        LOG(DEBUG, "WebSocket", "debug %d", ++formatted);
+        assert(formatted == 0);
+        config.logLevel = LogLevel::DEBUG;
+        logger.update(config);
+        LOG(DEBUG, "WebSocket", "wire=%d", ++formatted);
+        assert(formatted == 1);
+        config.logLevel = LogLevel::WARN;
+        logger.update(config); // drop the queued DEBUG entry
+        LOG(INFO, "TemperatureController", "hidden");
+        LOG(WARN, "WiFi", "connection lost");
+        logger.update(config); logger.update(config); logger.update(config);
+        const auto body = wire.substr(wire.find("\r\n\r\n") + 4);
+        assert(body.find("\"level\":\"WARN\"") != std::string::npos);
+        assert(body.find("\"component\":\"WiFi\"") != std::string::npos);
+        assert(body.find("connection lost") != std::string::npos);
+        assert(body.find("wire=") == std::string::npos && body.find("hidden") == std::string::npos);
+        return 0;
+    }
+    LOG(INFO, "Test", "hello\nworld");
+    LOG(INFO, "Test", "next");
     logger.update(config); // dequeue, start deadline and optional DNS task
     assert(connectCalls == 0);
     if (scenario == "dns-timeout" || scenario == "dns-url-change") {
@@ -199,26 +251,39 @@ int main(int argc, char** argv) {
         assert(connectCalls == 0 && pendingTask == nullptr); return 0;
     }
     if (pendingTask) completeDns();
-    if (scenario == "connect-refused" || scenario == "connect-timeout" || scenario == "rollover")
+    if (scenario == "connect-refused" || scenario == "rollover" || scenario == "async-refused")
         connectResult = false;
-    if (scenario == "connect-timeout") connectDuration = 800;
-    if (scenario == "dns-budget") clockMs = 900;
-    logger.update(config); // connect
-    if (scenario == "dns-budget") { assert(connectTimeout == 300); return 0; }
-    if (scenario == "dns-failure") { assert(connectCalls == 0); return 0; }
-    assert(connectTimeout == 800);
+    connecting = scenario == "connect-timeout" || scenario == "async-ready" || scenario == "async-refused";
+    if (scenario == "dns-budget") clockMs = 1200;
+    logger.update(config);
+    if (scenario == "dns-budget" || scenario == "dns-failure") { assert(connectCalls == 0); return 0; }
+    assert(connectCalls == 1);
+    if (connecting) {
+        logger.update(config);
+        assert(pollCalls == 1 && clockMs == 0 && wire.empty());
+        if (scenario == "connect-timeout") {
+            clockMs = 1200; logger.update(config);
+            clockMs = 6199; logger.update(config); assert(connectCalls == 1);
+            clockMs = 6200; logger.update(config); logger.update(config);
+            assert(connectCalls == 2);
+            return 0;
+        }
+        connectReady = true;
+        logger.update(config);
+        connecting = false;
+    }
     if (!connectResult) {
         const unsigned long failedAt = clockMs;
         for (int attempt = 1; attempt <= 3; ++attempt) {
             clockMs += 4999; logger.update(config);
             assert(connectCalls == attempt);
-            ++clockMs; logger.info("Test", "retry"); logger.update(config);
+            ++clockMs; LOG(INFO, "Test", "retry"); logger.update(config);
             // Requests are split across updates; even repeated errors cannot spin.
             logger.update(config); assert(connectCalls == attempt + 1);
         }
         assert((clockMs - failedAt) >= 15000);
-        connectResult = true; connectDuration = 0;
-        clockMs += 5000; logger.info("Test", "recovered");
+        connectResult = true;
+        clockMs += 5000; LOG(INFO, "Test", "recovered");
         logger.update(config); logger.update(config); logger.update(config);
         assert(!wire.empty());
         return 0;
@@ -239,7 +304,12 @@ int main(int argc, char** argv) {
     const auto body = wire.substr(wire.find("\r\n\r\n") + 4);
     assert(wire.find("Content-Length: " + std::to_string(body.size()) + "\r\n") != std::string::npos);
     assert(body.find("\"application\":\"FermentationSensor\"") != std::string::npos);
-    assert(body.find("hello\\nworld") != std::string::npos);
+    assert(body.find("\"version\":\"test-version\"") != std::string::npos);
+    assert(body.find("\"deviceId\":\"test-device\"") != std::string::npos);
+    assert(body.find("\"component\":\"Test\"") != std::string::npos);
+    assert(body.find("\"_time\":\"") != std::string::npos);
+    assert(body.back() == '\n');
+    assert(body.find("hello\\u000aworld") != std::string::npos);
     if (scenario == "no-response" || scenario == "streaming-response") {
         recvMode = scenario == "streaming-response" ? 1 : 0;
         int before = recvCalls; logger.update(config); assert(recvCalls == before + 1);
@@ -291,7 +361,7 @@ for scenario in (
     "reachable", "connect-refused", "connect-timeout", "no-response",
     "streaming-response", "partial-write", "write-stall", "write-error",
     "dns-reachable", "dns-timeout", "dns-failure", "dns-budget", "dns-url-change",
-    "dns-task-failure", "rollover",
+    "dns-task-failure", "rollover", "async-ready", "async-refused", "levels",
 ):
     add_scenario(scenario)
 

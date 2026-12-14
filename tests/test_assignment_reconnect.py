@@ -56,6 +56,7 @@ extern SerialStub Serial;
 SERVER = r'''
 #pragma once
 #include "Arduino.h"
+#include "network/Log.h"
 #include "network/MeasurementOutbox.h"
 #include "network/BoundedJson.h"
 #include <cmath>
@@ -92,6 +93,9 @@ public:
     void queueMeasurementAssignment(const String&,bool);
     void clearFinishedBeerContext();
     void handleMessage(const String&);
+    void logInvalidMessage(const char*);
+    bool _invalidMessageLogged=false;
+    unsigned long _lastInvalidMessageMs=0;
     static bool isSafeFinishedBeerId(const String&);
     bool sendMeasurement(const OutboxEntry&,uint32_t,const String& = "");
     bool sendMeasurementState(MeasurementState);
@@ -152,6 +156,7 @@ unsigned countFrames(const ServerClient& client,const char* token) {
     return count;
 }
 int main(int argc,char** argv) {
+    Log::output().sink = [](void*, LogLevel, const char*, const char* message) { Serial.println(message); };
     assert(argc==2); std::string scenario=argv[1];
     PressureSensor pressure; pressure.begin();
     SensorConfig config=SensorConfig::defaults(); config.eventDiagnosticsEnabled=false;
@@ -260,9 +265,9 @@ int main(int argc,char** argv) {
     assert(coordinator._temperaturePolicy.shouldSend(20,18));
     assert(sequences.value>=lastOld && discarded>0);
     const std::string log=Serial.text.str();
-    assert(log.find("MEASUREMENT_OUTBOX_DISCARDED warning reason=session_reset count="+
+    assert(log.find("MEASUREMENT_OUTBOX_DISCARDED reason=session_reset count="+
                     std::to_string(expectedDiscarded))!=std::string::npos);
-    assert(log.find("BUBBLE_WINDOWS_DISCARDED warning reason=session_reset completed=")!=std::string::npos);
+    assert(log.find("BUBBLE_WINDOWS_DISCARDED reason=session_reset completed=")!=std::string::npos);
     assert(countFrames(client,"ASSIGN_MEASUREMENT_ACK")==unsigned(scenario=="explicit-change"));
     if(removed) return 0;
     coordinator._button.pressed=true; coordinator.updateSessionInput();

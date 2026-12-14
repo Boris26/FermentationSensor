@@ -1,7 +1,7 @@
 #include "network/MeasurementSequenceAllocator.h"
 #ifdef ARDUINO
 #include <Arduino.h>
-#include "network/SerialLogger.h"
+#include "network/Log.h"
 #endif
 
 MeasurementSequenceAllocator::MeasurementSequenceAllocator(
@@ -67,10 +67,8 @@ bool MeasurementSequenceAllocator::reserveBlock(uint32_t blockStart)
     _hasReservedBlock = true;
     _failureReported = false;
 #ifdef ARDUINO
-    Serial.print("MEASUREMENT_SEQUENCE_BLOCK,");
-    Serial.print(blockStart);
-    Serial.print(',');
-    Serial.println(_blockEnd);
+    LOG(DEBUG, "MeasurementSequence", "MEASUREMENT_SEQUENCE_BLOCK,%lu,%lu",
+        static_cast<unsigned long>(blockStart), static_cast<unsigned long>(_blockEnd));
 #endif
     return true;
 }
@@ -80,6 +78,6 @@ void MeasurementSequenceAllocator::printReservationFailure()
     if (_failureReported) return;
     _failureReported = true;
 #ifdef ARDUINO
-    Serial.println("MEASUREMENT_SEQUENCE_RESERVATION_FAILED");
+    LOG(ERROR, "MeasurementSequence", "MEASUREMENT_SEQUENCE_RESERVATION_FAILED");
 #endif
 }

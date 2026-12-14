@@ -19,7 +19,6 @@ struct SerialStub { template<class... T> void print(T...){} template<class... T>
 extern SerialStub Serial;
 constexpr int HEX=16;
 ''',
-'network/SerialLogger.h':'#pragma once\n',
 'esp_event.h':r'''
 #pragma once
 #include <cstdint>
@@ -64,7 +63,11 @@ class WiFiClass { public:
  size_t onEvent(std::function<void(WiFiEvent_t,WiFiEventInfo_t)>,int=ARDUINO_EVENT_MAX); void removeEvent(size_t);
  int scanComplete(); void scanDelete();
  int begin(const char*,const char*,int=0,const uint8_t* =nullptr,bool=true);
- const char* localIP()const{return "192.0.2.1";} const char* gatewayIP()const{return "192.0.2.2";} const char* dnsIP()const{return "192.0.2.2";}
+ struct Address {
+    const char* value;
+    String toString() const { return value; }
+ };
+ Address localIP()const{return {"192.0.2.1"};} Address gatewayIP()const{return {"192.0.2.2"};} Address dnsIP()const{return {"192.0.2.2"};}
 };
 extern WiFiClass WiFi;
 '''

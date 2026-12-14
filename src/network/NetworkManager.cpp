@@ -1,15 +1,22 @@
 #include "network/NetworkManager.h"
 #include "network/WifiPolicy.h"
-#include "network/SerialLogger.h"
+#include "network/Log.h"
 #include <WiFi.h>
 #include <cstring>
 namespace {
-void bssid(const uint8_t* value) {
-    for (unsigned i=0;i<6;++i) { if(i) Serial.print(':'); if(value[i]<16) Serial.print('0'); Serial.print(value[i],HEX); }
-}
+struct BssidText {
+    char value[18];
+    explicit BssidText(const uint8_t* bssid) {
+        snprintf(value, sizeof(value), "%02x:%02x:%02x:%02x:%02x:%02x",
+                 unsigned(bssid[0]), unsigned(bssid[1]), unsigned(bssid[2]),
+                 unsigned(bssid[3]), unsigned(bssid[4]), unsigned(bssid[5]));
+    }
+};
+
 void result(const char* operation, int code) {
-    Serial.print("WIFI_API operation="); Serial.print(operation); Serial.print(" result="); Serial.println(code);
+    LOG(DEBUG, "WiFi", "WIFI_API operation=%s result=%d", operation, code);
 }
+
 }
 NetworkManager::~NetworkManager() {
     if(_eventId) WiFi.removeEvent(_eventId);
@@ -68,7 +75,7 @@ void NetworkManager::quiesce(uint32_t now,Action action) {
 }
 void NetworkManager::requestReconnect(const char* reason) {
     if(!_initialized || _state==State::Quiescing) return;
-    Serial.print("WIFI_RECONNECT reason="); Serial.println(reason);
+    LOG(INFO, "WiFi", "WIFI_RECONNECT reason=%s", reason);
     _scan.cancel(static_cast<uint32_t>(millis()));
     _restore=false;
     quiesce(static_cast<uint32_t>(millis()),Action::Scan);
@@ -104,7 +111,8 @@ void NetworkManager::select(uint32_t now) {
             if(!_scan.copyResult(i,ap)) continue;
             if(std::strcmp(reinterpret_cast<const char*>(ap.ssid),_credentials.ssid.c_str())!=0 || excluded(ap.bssid,now)) continue;
             if(!_credentials.password.isEmpty() && ap.authmode<WIFI_AUTH_WPA2_PSK) continue;
-            Serial.print("WIFI_AP_CANDIDATE scan_generation="); Serial.print(_scanGeneration); Serial.print(" bssid="); bssid(ap.bssid); Serial.print(" rssi="); Serial.println(ap.rssi);
+            LOG(DEBUG, "WiFi", "WIFI_AP_CANDIDATE scan_generation=%lu ssid=%.32s bssid=%s rssi=%d",
+                static_cast<unsigned long>(_scanGeneration), reinterpret_cast<const char*>(ap.ssid), BssidText(ap.bssid).value, ap.rssi);
             if(connected && (same(ap.bssid,current.bssid) || int(ap.rssi)-int(current.rssi)<WifiPolicy::ImprovementDb)) continue;
             if(!found || ap.rssi>best.rssi) { best=ap; found=true; }
         }
@@ -115,11 +123,13 @@ void NetworkManager::select(uint32_t now) {
     if(!_scan.resultsValid(static_cast<uint32_t>(millis()))) found=false;
     _scan.release();
     if(!found) {
-        if(connected) { Serial.println("WIFI_AP_KEEP_CURRENT"); keep(now); }
+        if(connected) { LOG(DEBUG, "WiFi", "WIFI_AP_KEEP_CURRENT"); keep(now); }
         else if(++_scanFailures>=2) quiesce(now,Action::Fallback);
         else { _state=State::Offline; _since=now; }
         return;
     }
+    LOG(INFO, "WiFi", "WIFI_AP_SELECTED ssid=%.32s bssid=%s rssi=%d",
+        reinterpret_cast<const char*>(best.ssid), BssidText(best.bssid).value, best.rssi);
     _scanFailures=0; _target=best; _restore=connected;
     if(connected) { _previous=current; _lastRoam=now; _cooldown=true; }
     quiesce(now,Action::Target);
@@ -130,7 +140,9 @@ void NetworkManager::startConnect(uint32_t now,bool fallback) {
     _associationBaseline=_associationSequence.load(std::memory_order_acquire);
     _state=State::Connecting;
     WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN); WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
-    Serial.print("WIFI_CONNECT generation="); Serial.print(_connectionGeneration); Serial.print(" fallback="); Serial.print(fallback); Serial.print(" target_bssid="); if(fallback) Serial.print("automatic"); else bssid(_target.bssid); Serial.println();
+    LOG(INFO, "WiFi", "WIFI_CONNECT generation=%lu ssid=%.32s target_bssid=%s",
+        static_cast<unsigned long>(_connectionGeneration), _credentials.ssid.c_str(),
+        fallback ? "automatic" : BssidText(_target.bssid).value);
     const wl_status_t status=fallback ? WiFi.begin(_credentials.ssid.c_str(),_credentials.password.c_str()) : WiFi.begin(_credentials.ssid.c_str(),_credentials.password.c_str(),_target.primary,_target.bssid,true);
     result("begin",status);
     // begin() also returns the pre-existing asynchronous Arduino status on a
@@ -138,7 +150,8 @@ void NetworkManager::startConnect(uint32_t now,bool fallback) {
     // Log it, then use fresh association/IP evidence or the bounded deadline.
 }
 void NetworkManager::connectionFailed(uint32_t now,const char* reason) {
-    Serial.print("WIFI_CONNECT_FAILED generation="); Serial.print(_connectionGeneration); Serial.print(" reason="); Serial.println(reason);
+    LOG(ERROR, "WiFi", "WIFI_CONNECT_FAILED generation=%lu reason=%s",
+        static_cast<unsigned long>(_connectionGeneration), reason);
     rememberFailure(now);
     if(_restore) { _restore=false; _target=_previous; quiesce(now,Action::Target); }
     else quiesce(now,Action::Scan);
@@ -151,9 +164,16 @@ void NetworkManager::update() {
     }
     _scan.update(now);
     const uint32_t disconnected=_disconnectSequence.load(std::memory_order_acquire);
-    if(disconnected!=_seenDisconnect) {
+    const bool newDisconnectEvent = disconnected != _seenDisconnect;
+    if(newDisconnectEvent) {
         _seenDisconnect=disconnected;
-        Serial.print("WIFI_DISCONNECTED sequence="); Serial.print(disconnected); Serial.print(" reason="); Serial.println(_disconnectReason.load());
+        if (_state == State::Online || _state == State::Selecting) {
+            LOG(WARN, "WiFi", "WIFI_DISCONNECTED sequence=%lu reason=%u",
+                static_cast<unsigned long>(disconnected), static_cast<unsigned>(_disconnectReason.load()));
+        } else {
+            LOG(DEBUG, "WiFi", "WIFI_DISCONNECTED sequence=%lu reason=%u",
+                static_cast<unsigned long>(disconnected), static_cast<unsigned>(_disconnectReason.load()));
+        }
         if(_state==State::Quiescing) _since=now;
     }
     if(_state==State::Quiescing) {
@@ -161,12 +181,13 @@ void NetworkManager::update() {
         if(_scan.busy()) return;
         if(!_barrierStarted) {
             if(!_scan.canConnect()) {
-                if(uint32_t(now-_lastLog)>=WifiPolicy::RssiLogMs) {
-                    Serial.println("WIFI_RECOVERY_BLOCKED reason=scan_stop_unconfirmed restart_required");
-                    _lastLog=now;
+                if (!_recoveryBlockedLogged) {
+                    LOG(WARN, "WiFi", "WIFI_RECOVERY_BLOCKED reason=scan_stop_unconfirmed restart_required");
+                    _recoveryBlockedLogged = true;
                 }
                 return;
             }
+            _recoveryBlockedLogged = false;
             _barrierStarted=_scan.beginBarrier(now);
             return;
         }
@@ -198,8 +219,20 @@ void NetworkManager::update() {
     if(_state==State::Connecting) {
         wifi_ap_record_t ap{};
         if(_gotIpSequence.load(std::memory_order_acquire)!=_gotIpBaseline && _gotIpAssociation.load(std::memory_order_acquire)!=_associationBaseline && WiFi.status()==WL_CONNECTED && currentAp(ap) && (_fallback || same(ap.bssid,_target.bssid))) {
-            Serial.print("WIFI_CONNECTED generation="); Serial.print(_connectionGeneration); Serial.print(" target_bssid="); bssid(_target.bssid); Serial.print(" actual_bssid="); bssid(ap.bssid); Serial.print(" channel="); Serial.print(ap.primary); Serial.print(" rssi="); Serial.println(ap.rssi);
-            Serial.print("WIFI_ROUTE ip="); Serial.print(WiFi.localIP()); Serial.print(" gateway="); Serial.print(WiFi.gatewayIP()); Serial.print(" dns="); Serial.println(WiFi.dnsIP());
+            LOG(INFO, "WiFi", "WIFI_CONNECTED generation=%lu ssid=%.32s target_bssid=%s actual_bssid=%s channel=%u rssi=%d",
+                static_cast<unsigned long>(_connectionGeneration), reinterpret_cast<const char*>(ap.ssid),
+                _fallback ? "automatic" : BssidText(_target.bssid).value, BssidText(ap.bssid).value,
+                static_cast<unsigned>(ap.primary), ap.rssi);
+            if (_hasLastConnectedAp && !same(_lastConnectedBssid, ap.bssid)) {
+                LOG(INFO, "WiFi", "WIFI_AP_CHANGED ssid=%.32s previous_bssid=%s actual_bssid=%s rssi=%d",
+                    reinterpret_cast<const char*>(ap.ssid), BssidText(_lastConnectedBssid).value, BssidText(ap.bssid).value, ap.rssi);
+            } else if (_hasLastConnectedAp) {
+                LOG(INFO, "WiFi", "WIFI_RECONNECTED ssid=%.32s bssid=%s rssi=%d", reinterpret_cast<const char*>(ap.ssid), BssidText(ap.bssid).value, ap.rssi);
+            }
+            std::memcpy(_lastConnectedBssid, ap.bssid, sizeof(_lastConnectedBssid));
+            _hasLastConnectedAp = true;
+            LOG(DEBUG, "WiFi", "WIFI_ROUTE ip=%s gateway=%s dns=%s",
+                WiFi.localIP().toString().c_str(), WiFi.gatewayIP().toString().c_str(), WiFi.dnsIP().toString().c_str());
             _restore=false; keep(now); _fallbackCheck=_fallback; _lastLog=now;
         } else if(uint32_t(now-_since)>=WifiPolicy::ConnectTimeoutMs) connectionFailed(now,"timeout_or_bssid_mismatch");
         return;
@@ -209,8 +242,11 @@ void NetworkManager::update() {
         return;
     }
     wifi_ap_record_t ap{};
-    if(WiFi.status()!=WL_CONNECTED || !currentAp(ap)) { _restore=false; quiesce(now,Action::Scan); return; }
-    if(uint32_t(now-_lastLog)>=WifiPolicy::RssiLogMs) { Serial.print("WIFI_RSSI rssi="); Serial.println(ap.rssi); _lastLog=now; }
+    if(WiFi.status()!=WL_CONNECTED || !currentAp(ap)) {
+        if (!newDisconnectEvent) LOG(WARN, "WiFi", "WIFI_DISCONNECTED reason=link_unavailable");
+        _restore=false; quiesce(now,Action::Scan); return;
+    }
+    if(uint32_t(now-_lastLog)>=WifiPolicy::RssiLogMs) { LOG(DEBUG, "WiFi", "WIFI_RSSI rssi=%d", ap.rssi); _lastLog=now; }
     // The cooldown throttles actual switches, not weak/fallback observations.
     if(WifiPolicy::searchDue(now,_lastCheck,ap.rssi,_fallbackCheck)) startScan(now);
 }

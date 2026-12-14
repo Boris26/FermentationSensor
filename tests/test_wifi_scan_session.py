@@ -136,7 +136,7 @@ class WifiScanSessionTests(unittest.TestCase):
         folder = Path(cls.temp.name)
         (folder / "network").mkdir()
         (folder / "core.h").write_text(HEADER)
-        for name in ("Arduino.h", "WiFi.h", "esp_event.h", "esp_wifi.h", "network/SerialLogger.h"):
+        for name in ("Arduino.h", "WiFi.h", "esp_event.h", "esp_wifi.h"):
             (folder / name).write_text('#pragma once\n#include "core.h"\n')
         (folder / "probe.cpp").write_text(HARNESS)
         cls.executable = folder / "probe"

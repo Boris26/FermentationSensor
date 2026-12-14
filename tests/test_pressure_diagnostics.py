@@ -33,9 +33,7 @@ class PressureDiagnosticsTests(unittest.TestCase):
         raw_start = PRESSURE.index("if (_config.rawPressureDiagnosticsEnabled)")
         event_start = PRESSURE.index("if (_config.eventDiagnosticsEnabled)")
         raw_diagnostics = PRESSURE[raw_start:event_start]
-        self.assertIn('Serial.print("PRESSURE,");', raw_diagnostics)
-        self.assertIn("Serial.print(now);", raw_diagnostics)
-        self.assertIn("Serial.println(_pressurePa, 2);", raw_diagnostics)
+        self.assertIn('LOG(DEBUG, "PressureSensor", "PRESSURE,%lu,%.2f", now, _pressurePa);', raw_diagnostics)
         self.assertNotIn("data.temperature", PRESSURE)
 
     def test_event_diagnostics_remain_enabled_independently(self):
@@ -43,9 +41,9 @@ class PressureDiagnosticsTests(unittest.TestCase):
         event_start = PRESSURE.index("if (_config.eventDiagnosticsEnabled)")
         events = PRESSURE[event_start:]
         for event in (
-            'Serial.print("PRESSURE_CALIBRATED,baseline=");',
-            'Serial.print("BUBBLE,");',
-            'Serial.print("BUBBLE_WINDOW,");',
+            'LOG(INFO, "BubbleDetector", "PRESSURE_CALIBRATED,baseline=',
+            'LOG(DEBUG, "BubbleDetector", "BUBBLE,',
+            'LOG(DEBUG, "BubbleDetector", "BUBBLE_WINDOW,',
         ):
             self.assertIn(event, events)
 

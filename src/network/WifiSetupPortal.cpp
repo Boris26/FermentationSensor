@@ -1,5 +1,5 @@
 #include "network/WifiSetupPortal.h"
-#include "network/SerialLogger.h"
+#include "network/Log.h"
 
 WifiSetupPortal::WifiSetupPortal(WifiCredentialStore& credentialStore)
     : _server(80), _credentialStore(credentialStore)
@@ -11,19 +11,18 @@ void WifiSetupPortal::begin()
     _restartPending = false;
     _restartScheduledMs = 0;
 
-    Serial.println("WifiSetupPortal: starting access point...");
+    LOG(INFO, "WiFiSetup", "WifiSetupPortal: starting access point...");
     WiFi.mode(WIFI_AP);
     if (!WiFi.softAP("FERM-01-Setup")) {
-        Serial.println("WifiSetupPortal: failed to start access point.");
+        LOG(ERROR, "WiFiSetup", "WifiSetupPortal: failed to start access point.");
         return;
     }
 
     _server.begin();
     _active = true;
-    Serial.println("WifiSetupPortal: access point started.");
-    Serial.print("AP IP address: ");
-    Serial.println(WiFi.softAPIP());
-    Serial.println("WifiSetupPortal: web server started.");
+    LOG(INFO, "WiFiSetup", "WifiSetupPortal: access point started.");
+    LOG(INFO, "WiFiSetup", "AP IP address: %s", WiFi.softAPIP().toString().c_str());
+    LOG(INFO, "WiFiSetup", "WifiSetupPortal: web server started.");
 }
 
 void WifiSetupPortal::update()
@@ -32,9 +31,7 @@ void WifiSetupPortal::update()
 
     if (_restartPending) {
         if (millis() - _restartScheduledMs >= RESTART_DELAY_MS) {
-            Serial.println(
-                "WifiSetupPortal: restarting with stored WiFi credentials..."
-            );
+            LOG(INFO, "WiFiSetup", "WifiSetupPortal: restarting with stored WiFi credentials...");
             ESP.restart();
         }
 
@@ -46,7 +43,7 @@ void WifiSetupPortal::update()
         if (!_client) return;
         _clientActive = true;
         _clientStartedMs = millis();
-        Serial.println("WifiSetupPortal: client connected.");
+        LOG(DEBUG, "WiFiSetup", "WifiSetupPortal: client connected.");
     }
 
     if (!_client.connected()) {
@@ -55,7 +52,7 @@ void WifiSetupPortal::update()
     }
 
     if (millis() - _clientStartedMs >= CLIENT_TIMEOUT_MS) {
-        Serial.println("WifiSetupPortal: request timed out.");
+        LOG(WARN, "WiFiSetup", "WifiSetupPortal: request timed out.");
         resetClient();
         return;
     }
@@ -93,7 +90,7 @@ void WifiSetupPortal::handleClient(WiFiClient& client)
                     !getFormParameter(_body, "ssid", ssid) ||
                     !getFormParameter(_body, "password", password)
                 ) {
-                    Serial.println("WifiSetupPortal: invalid form data.");
+                    LOG(WARN, "WiFiSetup", "WifiSetupPortal: invalid form data.");
                     sendBadRequest(client);
                     resetClient();
                     return;
@@ -104,8 +101,7 @@ void WifiSetupPortal::handleClient(WiFiClient& client)
                 credentials.password = password;
 
                 if (credentials.isValid() && _credentialStore.save(credentials)) {
-                    Serial.print("WifiSetupPortal: credentials stored for ");
-                    Serial.println(credentials.ssid);
+                    LOG(INFO, "WiFiSetup", "WiFi setup saved");
                     sendSuccessPage(client);
 
                     // Keep the setup AP alive just long enough for the browser to
@@ -116,7 +112,7 @@ void WifiSetupPortal::handleClient(WiFiClient& client)
                     _restartPending = true;
                 }
                 else {
-                    Serial.println("WifiSetupPortal: failed to store credentials.");
+                    LOG(ERROR, "WiFiSetup", "WifiSetupPortal: failed to store credentials.");
                     sendSetupPage(client);
                 }
 
@@ -132,7 +128,7 @@ void WifiSetupPortal::handleClient(WiFiClient& client)
         if (character != '\n') {
             _headerLine += character;
             if (_headerLine.length() > 512) {
-                Serial.println("WifiSetupPortal: request header too long.");
+                LOG(WARN, "WiFiSetup", "WifiSetupPortal: request header too long.");
                 sendBadRequest(client);
                 resetClient();
                 return;
@@ -202,7 +198,7 @@ void WifiSetupPortal::resetClient()
     _clientActive = false;
     _readingBody = false;
     _formContentType = false;
-    Serial.println("WifiSetupPortal: client disconnected.");
+    LOG(DEBUG, "WiFiSetup", "WifiSetupPortal: client disconnected.");
 }
 
 bool WifiSetupPortal::getFormParameter(

@@ -1,5 +1,5 @@
 #include "network/WifiScanSession.h"
-#include "network/SerialLogger.h"
+#include "network/Log.h"
 #include <cstring>
 
 // Exported by the pinned Arduino 2.0.17 WiFiGeneric.cpp. Called only on the
@@ -114,8 +114,7 @@ void WifiScanSession::stop(uint32_t now) {
     _cancelled = true;
     const esp_err_t error = esp_wifi_scan_stop();
     _stopConfirmed = error == ESP_OK;
-    Serial.print("WIFI_AP_SCAN_STOP generation="); Serial.print(_generation);
-    Serial.print(" error="); Serial.println(error);
+    LOG(DEBUG, "WiFi", "WIFI_AP_SCAN_STOP generation=%lu error=%d", static_cast<unsigned long>(_generation), error);
     _result = error == ESP_OK ? ESP_ERR_TIMEOUT : error;
     _phaseMs = now;
     _state = State::Stopping;
@@ -168,8 +167,7 @@ void WifiScanSession::update(uint32_t now) {
                 config.home_chan_dwell_time = 30;
                 _startedMs = now;
                 const esp_err_t error = esp_wifi_scan_start(&config, false);
-                Serial.print("WIFI_AP_SCAN_STARTED generation="); Serial.print(_generation);
-                Serial.print(" nativeError="); Serial.println(error);
+                LOG(DEBUG, "WiFi", "WIFI_AP_SCAN_STARTED generation=%lu nativeError=%d", static_cast<unsigned long>(_generation), error);
                 if (error != ESP_OK) { fail(error); return; }
                 _state = State::Running;
             } else {
@@ -189,12 +187,9 @@ void WifiScanSession::update(uint32_t now) {
                 _resultSequence = native;
                 if (valid) { _count = static_cast<uint16_t>(count); _result = ESP_OK; _state = State::Ready; }
                 else { WiFi.scanDelete(); fail(_result == ESP_OK ? ESP_FAIL : _result); }
-                Serial.print("WIFI_AP_SCAN_RESULT generation="); Serial.print(_generation);
-                Serial.print(" nativeStatus="); Serial.print(_nativeStatus.load(std::memory_order_relaxed));
-                Serial.print(" completedMs="); Serial.print(_completionMs);
-                Serial.print(" processedMs="); Serial.print(now);
-                Serial.print(" count="); Serial.print(_count);
-                Serial.print(" error="); Serial.println(_result);
+                LOG(DEBUG, "WiFi", "WIFI_AP_SCAN_RESULT generation=%lu nativeStatus=%lu completedMs=%lu processedMs=%lu count=%u error=%d",
+                    static_cast<unsigned long>(_generation), static_cast<unsigned long>(_nativeStatus.load(std::memory_order_relaxed)),
+                    static_cast<unsigned long>(_completionMs), static_cast<unsigned long>(now), static_cast<unsigned>(_count), _result);
                 if (_recovering) release();
             }
         } else if (static_cast<uint32_t>(now - _phaseMs) >= FenceTimeoutMs) {
@@ -207,7 +202,7 @@ void WifiScanSession::update(uint32_t now) {
             _stopConfirmed = _state == State::Preparing || _state == State::Fencing;
             _degradedOrigin = _state;
             _state = State::Degraded;
-            Serial.println("WIFI_AP_SCAN_DEGRADED reason=event_fence_missing");
+            LOG(INFO, "WiFi", "WIFI_AP_SCAN_DEGRADED reason=event_fence_missing");
         }
         return;
     }
@@ -223,7 +218,7 @@ void WifiScanSession::update(uint32_t now) {
     else if (_state == State::Stopping && static_cast<uint32_t>(now - _phaseMs) >= FenceTimeoutMs) {
         _degradedOrigin = _state;
         _state = State::Degraded;
-        Serial.println("WIFI_AP_SCAN_DEGRADED reason=native_completion_missing");
+        LOG(INFO, "WiFi", "WIFI_AP_SCAN_DEGRADED reason=native_completion_missing");
     }
 }
 

@@ -59,7 +59,7 @@ class MeasurementAssignmentTests(unittest.TestCase):
         self.assertNotIn("requestReconnect", assignment)
         self.assertNotIn("requestStart", assignment)
         self.assertNotIn("handleButtonPress", assignment)
-        self.assertIn("Measurement assignment accepted.", assignment)
+        self.assertIn('LOG(INFO, "MeasurementSession", "MEASUREMENT_ASSIGNMENT_CHANGED', assignment)
 
     def test_register_ack_reconciles_through_pending_assignment(self):
         registration = CLIENT[CLIENT.index(

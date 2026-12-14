@@ -61,7 +61,6 @@ public:
     uint8_t read() { return scratch[index++]; }
 };
 ''',
-    "network/SerialLogger.h": '#pragma once\n',
     "storage/TemperatureSensorStore.h": r'''
 #pragma once
 #include "sensors/TemperatureSensorId.h"

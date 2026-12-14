@@ -98,8 +98,7 @@ class MeasurementRuntimeStateTests(unittest.TestCase):
         )]
         self.assertIn("_session.getState()", resync)
         self.assertIn("publishMeasurementState(current, true)", resync)
-        for state in ("IDLE", "RUNNING", "PAUSED"):
-            self.assertIn(f"MeasurementState::{state}", resync)
+        self.assertIn("_serverClient.sendTemperatureRequestSupport()", resync)
 
     def test_reconnect_transport_does_not_mutate_measurement_session(self):
         reconnect = CLIENT[CLIENT.index(

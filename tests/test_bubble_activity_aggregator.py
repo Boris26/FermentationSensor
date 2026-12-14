@@ -155,9 +155,9 @@ class BubbleActivityAggregatorTests(unittest.TestCase):
         self.assertIn("_bubbleActivityAggregator.recordBubble();", PRESSURE)
         self.assertIn("_bubbleActivityAggregator.recordPressureDelta(", PRESSURE)
         self.assertIn("_bubbleDetector.calibratedBaselinePa()", PRESSURE)
-        self.assertIn('Serial.print("BUBBLE_WINDOW,");', PRESSURE)
+        self.assertIn('LOG(DEBUG, "BubbleDetector", "BUBBLE_WINDOW,', PRESSURE)
         diagnostics = PRESSURE[
-            PRESSURE.index('Serial.print("BUBBLE_WINDOW,");'):
+            PRESSURE.index('LOG(DEBUG, "BubbleDetector", "BUBBLE_WINDOW,'):
             PRESSURE.index("void PressureSensor::onSessionRunning()")
         ]
         self.assertNotIn("acknowledgeCompletedWindow", diagnostics)

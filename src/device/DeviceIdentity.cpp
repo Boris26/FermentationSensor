@@ -1,5 +1,5 @@
 #include "device/DeviceIdentity.h"
-#include "network/SerialLogger.h"
+#include "network/Log.h"
 
 #include <Arduino.h>
 #include <cstring>
@@ -22,9 +22,7 @@ DeviceIdentity::DeviceIdentity(
 
 bool DeviceIdentity::begin()
 {
-    Serial.println(
-        "DeviceIdentity: initializing..."
-    );
+    LOG(DEBUG, "DeviceIdentity", "DeviceIdentity: initializing...");
 
 
     if (!loadConfiguration()) {
@@ -44,52 +42,26 @@ bool DeviceIdentity::begin()
                 _deviceName
             )
         ) {
-            Serial.println(
-                "DeviceIdentity: failed to save configuration."
-            );
+            LOG(ERROR, "DeviceIdentity", "DeviceIdentity: failed to save configuration.");
 
             return false;
         }
 
 
-        Serial.print(
-            "DeviceIdentity: generated UUID: "
-        );
-
-        Serial.println(
-            _deviceId
-        );
+        LOG(DEBUG, "DeviceIdentity", "DeviceIdentity: generated UUID: %s", _deviceId.c_str());
 
 
-        Serial.print(
-            "DeviceIdentity: generated device name: "
-        );
-
-        Serial.println(
-            _deviceName
-        );
+        LOG(DEBUG, "DeviceIdentity", "DeviceIdentity: generated device name: %s", _deviceName.c_str());
     }
 
 
     _initialized = true;
 
 
-    Serial.print(
-        "DeviceIdentity: ID: "
-    );
-
-    Serial.println(
-        _deviceId
-    );
+    LOG(DEBUG, "DeviceIdentity", "DeviceIdentity: ID: %s", _deviceId.c_str());
 
 
-    Serial.print(
-        "DeviceIdentity: name: "
-    );
-
-    Serial.println(
-        _deviceName
-    );
+    LOG(DEBUG, "DeviceIdentity", "DeviceIdentity: name: %s", _deviceName.c_str());
 
 
     return true;
@@ -129,9 +101,7 @@ DeviceIdentity::NameUpdateResult DeviceIdentity::updateDeviceName(const String& 
 
 
     if (!isValidDeviceName(trimmedName)) {
-        Serial.println(
-            "DeviceIdentity: invalid device name."
-        );
+        LOG(WARN, "DeviceIdentity", "DeviceIdentity: invalid device name.");
 
         return NameUpdateResult::INVALID;
     }
@@ -145,9 +115,7 @@ DeviceIdentity::NameUpdateResult DeviceIdentity::updateDeviceName(const String& 
             trimmedName
         )
     ) {
-        Serial.println(
-            "DeviceIdentity: failed to save device name."
-        );
+        LOG(ERROR, "DeviceIdentity", "DeviceIdentity: failed to save device name.");
 
         return NameUpdateResult::STORAGE_ERROR;
     }
@@ -164,13 +132,7 @@ DeviceIdentity::NameUpdateResult DeviceIdentity::updateDeviceName(const String& 
         trimmedName;
 
 
-    Serial.print(
-        "DeviceIdentity: device name changed to "
-    );
-
-    Serial.println(
-        _deviceName
-    );
+    LOG(INFO, "DeviceIdentity", "DeviceIdentity: device name changed to %s", _deviceName.c_str());
 
 
     return NameUpdateResult::CHANGED;
@@ -194,9 +156,7 @@ bool DeviceIdentity::loadConfiguration()
             sizeof(stored)
         )
     ) {
-        Serial.println(
-            "DeviceIdentity: failed to load stored configuration."
-        );
+        LOG(ERROR, "DeviceIdentity", "DeviceIdentity: failed to load stored configuration.");
 
         return false;
     }
@@ -208,9 +168,7 @@ bool DeviceIdentity::loadConfiguration()
             sizeof(stored.deviceId) - 1
         ] != '\0'
     ) {
-        Serial.println(
-            "DeviceIdentity: stored device ID is invalid."
-        );
+        LOG(WARN, "DeviceIdentity", "DeviceIdentity: stored device ID is invalid.");
 
         return false;
     }
@@ -220,9 +178,7 @@ bool DeviceIdentity::loadConfiguration()
         String(stored.deviceId);
 
     if (!isValidDeviceId(_deviceId)) {
-        Serial.println(
-            "DeviceIdentity: stored device ID has an invalid format."
-        );
+        LOG(WARN, "DeviceIdentity", "DeviceIdentity: stored device ID has an invalid format.");
 
         return false;
     }
@@ -239,9 +195,7 @@ bool DeviceIdentity::loadConfiguration()
             String(stored.deviceName);
     }
     else {
-        Serial.println(
-            "DeviceIdentity: stored device name is invalid; using default."
-        );
+        LOG(WARN, "DeviceIdentity", "DeviceIdentity: stored device name is invalid; using default.");
 
         _deviceName =
             generateDefaultName(
@@ -379,9 +333,7 @@ bool DeviceIdentity::saveConfiguration(
         !isValidDeviceId(deviceId) ||
         !isValidDeviceName(deviceName)
     ) {
-        Serial.println(
-            "DeviceIdentity: refusing to save invalid configuration."
-        );
+        LOG(ERROR, "DeviceIdentity", "DeviceIdentity: refusing to save invalid configuration.");
 
         return false;
     }

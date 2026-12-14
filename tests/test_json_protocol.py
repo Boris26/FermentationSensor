@@ -34,6 +34,7 @@ extern SerialStub Serial;
 '''
 PREFIX = r'''
 #include "Arduino.h"
+#include "network/Log.h"
 #include "network/BoundedJson.h"
 #include "control/TemperatureControlState.h"
 #include "config/SensorConfig.h"
@@ -58,6 +59,9 @@ public:
     TemperatureControlState _pendingTemperatureControlState;
     unsigned busy=0;
     void handleMessage(const String&);
+    void logInvalidMessage(const char*);
+    bool _invalidMessageLogged=false;
+    unsigned long _lastInvalidMessageMs=0;
     static bool isSafeFinishedBeerId(const String&);
     void queueMeasurementAssignment(const String&,bool);
     void sendTemperatureRequestError(const String&,const char*) { ++busy; }
@@ -99,6 +103,13 @@ int main(int argc,char** argv) {
         const auto snapshot=client.snapshot();
         client.handleMessage(String(input.c_str()));
         assert(client.snapshot()==snapshot);
+    } else if(mode=="websocket-log") {
+        Log::setMinimum(LogLevel::DEBUG);
+        Log::output().sink = [](void*, LogLevel level, const char* component, const char* message) {
+            if (level == LogLevel::DEBUG) std::cout << component << " " << message << "\n";
+        };
+        ServerClient client;
+        client.handleMessage(String(input.c_str()));
     } else if(mode=="message-order") {
         ServerClient client; client._registered=false;
         client.handleMessage("{\"beerId\":\"A\",\"type\":\"REGISTER_SENSOR_ACK\"}");
@@ -174,7 +185,7 @@ class JsonProtocolTests(unittest.TestCase):
             server[canonical_start:canonical_end], "\n",
             section(server, "void ServerClient::queueMeasurementAssignment(", "bool ServerClient::takeMeasurementAssignment("),
             section(server, "void ServerClient::handleMessage(", "bool ServerClient::sendMeasurement("),
-            section(http, "bool parseConfig(", "String configJson("),
+            section(http, "bool readLogLevel(", "String configJson("),
             section(http, "String jsonEscape(const String& input)\n{", "\n}\n\nConfigHttpServer::ConfigHttpServer"),
         ])
         source = directory / "protocol.cpp"
@@ -189,6 +200,17 @@ class JsonProtocolTests(unittest.TestCase):
     def run_mode(self, mode, text=""):
         return subprocess.run([str(self.executable), mode], input=text.encode(),
                               capture_output=True, check=True, timeout=5).stdout.decode()
+
+    def test_websocket_debug_payload_omits_unknown_fields(self):
+        message = {"type":"TEMPERATURE_CONTROL_STATE", "sequence":11,
+                   "controlEnabled":True, "targetTemperature":20}
+        expected = json.dumps(message)
+        self.assertIn("WebSocket WS_RX TEXT", self.run_mode("websocket-log", expected))
+        self.assertIn(expected, self.run_mode("websocket-log", expected))
+        message["nested"] = {"token": "private-value"}
+        protected = self.run_mode("websocket-log", json.dumps(message))
+        self.assertIn("[omitted:", protected)
+        self.assertNotIn("private-value", protected)
 
     def test_existing_messages_accept_any_field_order(self): self.run_mode("message-order")
     def test_control_sequence_and_connection_generation_survive_parser_change(self): self.run_mode("control-sequence")

@@ -1,3 +1,4 @@
+#include "network/Log.h"
 #include "app/StatusController.h"
 #include "config/Config.h"
 #include "network/NetworkManager.h"
@@ -36,10 +37,8 @@ const char* StatusController::measurementStateName(MeasurementState state)
 void StatusController::showMeasurementState(MeasurementState state)
 {
     if (state != _measurementState) {
-        Serial.print("STATUS_CHANGED old=");
-        Serial.print(measurementStateName(_measurementState));
-        Serial.print(" new=");
-        Serial.println(measurementStateName(state));
+        LOG(DEBUG, "StatusController", "STATUS_CHANGED old=%s new=%s",
+            measurementStateName(_measurementState), measurementStateName(state));
     }
     _measurementState = state;
     applyMeasurementLedMode();
@@ -62,8 +61,7 @@ void StatusController::setMeasurementDisplayAvailable(bool available)
     if (available == _measurementDisplayAvailable) return;
 
     _measurementDisplayAvailable = available;
-    Serial.print("LED_OVERRIDE_CHANGED source=temperature_sensors active=");
-    Serial.println(available ? "false" : "true");
+    LOG(DEBUG, "StatusController", "LED_OVERRIDE_CHANGED source=temperature_sensors active=%s", available ? "false" : "true");
     applyMeasurementLedMode();
 }
 
@@ -82,13 +80,9 @@ void StatusController::applyMeasurementLedMode()
 
     if (nextMode == _effectiveLedMode) return;
 
-    Serial.print("LED_MODE_CHANGED old=");
-    Serial.print(ledModeName(_effectiveLedMode));
-    Serial.print(" new=");
-    Serial.print(ledModeName(nextMode));
-    Serial.print(" reason=");
-    Serial.println(_measurementDisplayAvailable ? "measurement_state" :
-        "temperature_sensors_unavailable");
+    LOG(DEBUG, "StatusController", "LED_MODE_CHANGED old=%s new=%s reason=%s",
+        ledModeName(_effectiveLedMode), ledModeName(nextMode),
+        _measurementDisplayAvailable ? "measurement_state" : "temperature_sensors_unavailable");
 
     _effectiveLedMode = nextMode;
     switch (nextMode) {

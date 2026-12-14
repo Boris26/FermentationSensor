@@ -1,5 +1,5 @@
 #include "network/GatewayDiscovery.h"
-#include "network/SerialLogger.h"
+#include "network/Log.h"
 
 namespace {
 constexpr char SERVICE_NAME[] = "_brewferment._tcp.local";
@@ -21,13 +21,13 @@ void GatewayDiscovery::start()
     if (WiFi.status() != WL_CONNECTED) return;
     resetRecords();
     if (_udp.beginMulticast(IPAddress(224, 0, 0, 251), MDNS_PORT) == 0) {
-        Serial.println("GatewayDiscovery: unable to open mDNS socket.");
+        LOG(ERROR, "GatewayDiscovery", "GatewayDiscovery: unable to open mDNS socket.");
         return;
     }
     _running = true;
     _startedMs = millis();
     _lastQueryMs = 0;
-    Serial.println("GatewayDiscovery: searching _brewferment._tcp.local.");
+    LOG(DEBUG, "GatewayDiscovery", "GatewayDiscovery: searching _brewferment._tcp.local.");
     sendQuery(SERVICE_NAME, DNS_PTR);
 }
 
@@ -47,7 +47,7 @@ void GatewayDiscovery::update()
 {
     if (!_running) return;
     if (WiFi.status() != WL_CONNECTED || millis() - _startedMs >= DISCOVERY_TIMEOUT_MS) {
-        Serial.println("GatewayDiscovery: no valid service found.");
+        LOG(DEBUG, "GatewayDiscovery", "GatewayDiscovery: no valid service found.");
         stop();
         return;
     }
@@ -186,6 +186,6 @@ void GatewayDiscovery::tryComplete()
     if (!candidate.isValid()) return;
     _result = candidate;
     _hasResult = true;
-    Serial.println("GatewayDiscovery: valid gateway found.");
+    LOG(INFO, "GatewayDiscovery", "GatewayDiscovery: valid gateway found.");
     stop();
 }

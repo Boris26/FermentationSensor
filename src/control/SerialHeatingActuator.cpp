@@ -1,4 +1,4 @@
-#include <Arduino.h>
+#include "network/Log.h"
 #include "control/SerialHeatingActuator.h"
 
 void SerialHeatingActuator::begin()
@@ -10,8 +10,9 @@ void SerialHeatingActuator::begin()
 void SerialHeatingActuator::setHeating(bool enabled)
 {
     if (_initialized && _heating == enabled) return;
+    const bool initial = !_initialized;
     _initialized = true;
     _heating = enabled;
-    Serial.print("[Heating][SHADOW] ");
-    Serial.println(enabled ? "Heizung EIN" : "Heizung AUS");
+    LOG(INFO, "HeatingActuator", "Heating %s mode=SHADOW physical_heating=false initial=%s",
+        enabled ? "ON" : "OFF", initial ? "true" : "false");
 }

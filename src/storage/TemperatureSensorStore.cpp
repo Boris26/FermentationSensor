@@ -1,5 +1,5 @@
 #include "storage/TemperatureSensorStore.h"
-#include "network/SerialLogger.h"
+#include "network/Log.h"
 
 #include <Arduino.h>
 #include <cstring>
@@ -23,9 +23,7 @@ bool TemperatureSensorStore::begin()
 {
     _initialized = true;
 
-    Serial.println(
-        "TemperatureSensorStore: ready."
-    );
+    LOG(DEBUG, "Storage", "TemperatureSensorStore: ready.");
 
     return true;
 }

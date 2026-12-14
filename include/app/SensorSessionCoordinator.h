@@ -9,7 +9,6 @@ class MeasurementTransport;
 class PressureSensor;
 class StatusController;
 class ServerClient;
-class RemoteLogger;
 class TemperatureSensor;
 class TemperatureTransmissionPolicy;
 class TemperatureController;
@@ -26,7 +25,6 @@ public:
         MeasurementTransport& transport,
         StatusController& status,
         ServerClient& serverClient,
-        RemoteLogger& remoteLogger,
         TemperatureController& temperatureController
     );
 
@@ -58,7 +56,6 @@ private:
     MeasurementTransport& _transport;
     StatusController& _status;
     ServerClient& _serverClient;
-    RemoteLogger& _remoteLogger;
     TemperatureController& _temperatureController;
     MeasurementState _lastState = MeasurementState::IDLE;
     MeasurementState _lastPublishedState = MeasurementState::IDLE;

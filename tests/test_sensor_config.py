@@ -30,6 +30,87 @@ int main() {
             subprocess.run(['g++','-std=c++17','-I',str(ROOT/'include'),str(p/'test.cpp'),str(ROOT/'src/config/SensorConfig.cpp'),'-o',str(p/'t')],check=True)
             subprocess.run([str(p/'t')],check=True)
 
+    def test_saved_log_level_applies_without_reconfiguring_measurements(self):
+        storage = r'''
+#pragma once
+#include <cstddef>
+#include <cstring>
+#include <vector>
+class FlashStorage {
+public:
+    bool writable = true;
+    unsigned writes = 0;
+    std::vector<unsigned char> data;
+    bool exists(const char*) const { return !data.empty(); }
+    bool getBytes(const char*, void* value, size_t size) const {
+        if (size != data.size()) return false;
+        std::memcpy(value, data.data(), size);
+        return true;
+    }
+    bool setBytes(const char*, const void* value, size_t size) {
+        if (!writable) return false;
+        ++writes;
+        const auto* bytes = static_cast<const unsigned char*>(value);
+        data.assign(bytes, bytes + size);
+        return true;
+    }
+};
+'''
+        harness = r'''
+#include "config/SensorConfigService.h"
+#include "network/Log.h"
+#include <cassert>
+#include <cstddef>
+struct Target : SensorConfigTarget {
+    unsigned applies = 0;
+    void applySensorConfig(const SensorConfig&) override { ++applies; }
+};
+int main() {
+    FlashStorage flash;
+    SensorConfigStore store(flash);
+    Target target;
+    SensorConfigService service(store, target);
+    Log::output().sink = [](void*, LogLevel, const char*, const char*) {};
+    assert(service.begin() && target.applies == 1 && service.get().logLevel == LogLevel::INFO);
+    SensorConfig candidate = service.get();
+    candidate.logLevel = LogLevel::DEBUG;
+    const char* error = nullptr;
+    flash.writable = false;
+    assert(service.update(candidate, error) == SensorConfigUpdateResult::STORAGE_ERROR);
+    assert(!Log::enabled(LogLevel::DEBUG) && target.applies == 1);
+    flash.writable = true;
+    assert(service.update(candidate, error) == SensorConfigUpdateResult::CHANGED);
+    assert(Log::enabled(LogLevel::DEBUG) && target.applies == 1);
+    assert(service.update(candidate, error) == SensorConfigUpdateResult::UNCHANGED && flash.writes == 1);
+
+    SensorConfig loaded;
+    bool found;
+    assert(store.load(loaded, found) && found && loaded == candidate);
+    // v2 uses the same offsets, with a boolean in the byte now used for the level.
+    constexpr size_t headerSize = sizeof(uint32_t) + 2 * sizeof(uint16_t);
+    const uint16_t oldVersion = 2;
+    std::memcpy(flash.data.data() + sizeof(uint32_t), &oldVersion, sizeof(oldVersion));
+    flash.data[headerSize + offsetof(SensorConfig, logLevel)] = 1;
+    assert(store.load(loaded, found) && loaded == candidate);
+    flash.data[headerSize + offsetof(SensorConfig, logLevel)] = 0;
+    candidate.logLevel = LogLevel::INFO;
+    assert(store.load(loaded, found) && loaded == candidate);
+}
+'''
+        with tempfile.TemporaryDirectory() as name:
+            directory = Path(name)
+            (directory / "storage").mkdir()
+            (directory / "storage/FlashStorage.h").write_text(storage)
+            (directory / "test.cpp").write_text(harness)
+            binary = directory / "test"
+            subprocess.run([
+                "g++", "-std=c++11", "-Wall", "-Wextra", "-Werror",
+                "-I", str(directory), "-I", str(ROOT / "include"), str(directory / "test.cpp"),
+                str(ROOT / "src/config/SensorConfig.cpp"), str(ROOT / "src/config/SensorConfigService.cpp"),
+                str(ROOT / "src/storage/SensorConfigStore.cpp"), "-o", str(binary),
+            ], check=True)
+            subprocess.run([str(binary)], check=True)
+
     def test_single_versioned_verified_record(self):
         self.assertIn('"sensor_config_v1"', STORE)
         self.assertIn('MAGIC', STORE); self.assertIn('VERSION', STORE)
@@ -110,6 +191,6 @@ int main() {
         self.assertIn('http://192.168.178.72:9428/insert/jsonline', PAGE)
         self.assertIn("defaults.onclick=()=>fill(defaults)", PAGE)
         self.assertIn("fetch('/api/config'", PAGE)
-        self.assertIn("extendedRemoteLogging", PAGE)
+        self.assertIn("fetch('/api/log-level'", PAGE)
 
 if __name__ == '__main__': unittest.main()

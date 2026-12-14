@@ -19,10 +19,10 @@ struct SerialOutput {
 };
 extern SerialOutput Serial;
 ''',
-    "network/SerialLogger.h": "#pragma once\n",
     "network/ServerClient.h": r'''
 #pragma once
 #include "Arduino.h"
+#include "network/Log.h"
 #include "network/MeasurementOutbox.h"
 class ServerClient {
 public:
@@ -92,6 +92,7 @@ void checkFront(const BubbleActivityAggregator& windows, unsigned long end, unsi
     assert(front.averagePressureDeltaPa == 2.0f);
 }
 int main(int argc, char** argv) {
+    Log::output().sink = [](void*, LogLevel, const char*, const char* message) { Serial.println(message); };
     assert(argc == 2);
     std::string scenario = argv[1];
     PressureSensor sensor;

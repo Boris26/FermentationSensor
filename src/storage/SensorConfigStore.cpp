@@ -4,6 +4,7 @@
 namespace {
 constexpr char KEY[] = "sensor_config_v1";
 constexpr uint32_t MAGIC = 0x53434647UL;
+static_assert(sizeof(LogLevel) == sizeof(bool), "v2 record log-level field size");
 struct Record { uint32_t magic; uint16_t version; uint16_t size; SensorConfig config; };
 struct LegacyV1 {
     bool eventDiagnosticsEnabled;
@@ -49,7 +50,7 @@ bool SensorConfigStore::load(SensorConfig& config, bool& found)
             migrated.bubbleActivityWindowMs = legacy.config.bubbleActivityWindowMs;
             migrated.temperatureSendDeltaC = legacy.config.temperatureSendDeltaC;
             migrated.remoteLoggingEnabled = legacy.config.remoteLoggingEnabled;
-            migrated.extendedRemoteLogging = legacy.config.extendedRemoteLogging;
+            migrated.logLevel = legacy.config.extendedRemoteLogging ? LogLevel::DEBUG : LogLevel::INFO;
             std::memcpy(migrated.remoteLoggingUrl, legacy.config.remoteLoggingUrl, sizeof(migrated.remoteLoggingUrl));
             const char* error = nullptr;
             if (!migrated.validate(error)) return false;
@@ -61,8 +62,16 @@ bool SensorConfigStore::load(SensorConfig& config, bool& found)
     Record record = {};
     if (!_storage.getBytes(KEY, &record, sizeof(record))) return false;
     const char* error = nullptr;
-    if (record.magic != MAGIC || record.version != SensorConfig::VERSION ||
-        record.size != sizeof(SensorConfig) || !record.config.validate(error)) return false;
+    if (record.magic != MAGIC || record.size != sizeof(SensorConfig)) return false;
+    if (record.version == 2) {
+        // The uint8_t-backed level occupies the previous boolean's byte.
+        const auto extended = static_cast<uint8_t>(record.config.logLevel);
+        if (extended > 1) return false;
+        record.config.logLevel = extended ? LogLevel::DEBUG : LogLevel::INFO;
+    } else if (record.version != SensorConfig::VERSION) {
+        return false;
+    }
+    if (!record.config.validate(error)) return false;
     config = record.config;
     return true;
 }
