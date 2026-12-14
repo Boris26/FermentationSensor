@@ -10,7 +10,14 @@ STUBS = {
 #pragma once
 #include <sstream>
 #include <string>
-class String {};
+class String {
+    std::string value;
+public:
+    String()=default; String(const char* s):value(s) {}
+    bool isEmpty() const { return value.empty(); }
+    const char* c_str() const { return value.c_str(); }
+    bool operator==(const String& s) const { return value==s.value; }
+};
 inline unsigned long millis() { return 100000; }
 struct SerialOutput {
     std::ostringstream text;
@@ -26,11 +33,17 @@ extern SerialOutput Serial;
 #include "network/MeasurementOutbox.h"
 class ServerClient {
 public:
+    bool _measurementProtocolV2=false;
+    String _assignmentId;
+    bool measurementProtocolV2() const { return _measurementProtocolV2; }
+    const String& assignmentId() const { return _assignmentId; }
+    bool takeMeasurementRejection(uint32_t&,String&,String&) { return false; }
+    void recordMeasurementRejection(uint32_t,const String&) {}
     bool connected = false;
     bool registered = false;
     bool ackPending = false;
     uint32_t ack = 0;
-    bool takeMeasurementAcknowledgement(uint32_t& result) {
+    bool takeMeasurementAcknowledgement(uint32_t& result,String* = nullptr) {
         if (!ackPending) return false;
         result = ack; ackPending = false; return true;
     }

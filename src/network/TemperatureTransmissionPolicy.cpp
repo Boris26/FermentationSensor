@@ -6,6 +6,7 @@ void TemperatureTransmissionPolicy::resetRuntimeState()
     _lastQueuedAmbientTemperature = 0.0f;
     _hasQueuedMeasurement = false;
     _currentMeasurementRequested = false;
+    _lastQueuedAtMs = 0;
 }
 
 #include <cmath>
@@ -21,12 +22,15 @@ TemperatureTransmissionPolicy::TemperatureTransmissionPolicy(
 
 bool TemperatureTransmissionPolicy::shouldSend(
     float beerTemperature,
-    float ambientTemperature
+    float ambientTemperature,
+    uint32_t nowMs
 ) const
 {
     if (
         !_hasQueuedMeasurement ||
-        _currentMeasurementRequested
+        // Reserve one normal 60 s acquisition cycle plus 5 s loop jitter so a
+        // sample just before the deadline cannot defer the heartbeat to minute 6.
+        _currentMeasurementRequested || nowMs - _lastQueuedAtMs >= 235000U
     ) {
         return true;
     }
@@ -45,7 +49,8 @@ bool TemperatureTransmissionPolicy::shouldSend(
 
 void TemperatureTransmissionPolicy::recordQueuedMeasurement(
     float beerTemperature,
-    float ambientTemperature
+    float ambientTemperature,
+    uint32_t nowMs
 )
 {
     _lastQueuedBeerTemperature =
@@ -55,6 +60,7 @@ void TemperatureTransmissionPolicy::recordQueuedMeasurement(
         ambientTemperature;
 
     _hasQueuedMeasurement = true;
+    _lastQueuedAtMs = nowMs;
     _currentMeasurementRequested = false;
 }
 

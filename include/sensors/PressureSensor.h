@@ -12,6 +12,7 @@ public:
 
     void begin();
     void update();
+    void updateAvailability();
     void onSessionRunning();
     void onSessionPaused();
     void onSessionStopped();
@@ -45,4 +46,7 @@ private:
     uint32_t _diagnosedWindowRevision = 0;
     SensorConfig _config = SensorConfig::defaults();
     unsigned long _lastReadMs = 0;
+    unsigned long _lastInitializeMs = 0;
+    unsigned long _initializeRetryMs = 1000;
+    bool _sessionRunning = false;
 };

@@ -25,6 +25,7 @@ void BubbleActivityAggregator::start(unsigned long nowMs)
     _currentWindow = BubbleActivityWindow();
     _currentWindow.startedAtMs = nowMs;
     _currentWindow.durationMs = _windowDurationMs;
+    _segmentPending = true;
     _activeElapsedMs = 0;
     _lastUpdateMs = nowMs;
     _pressureDeltaSum = 0.0f;
@@ -66,6 +67,7 @@ void BubbleActivityAggregator::resume(unsigned long nowMs)
     if (!_active || !_paused) return;
     _lastUpdateMs = nowMs;
     _paused = false;
+    _segmentPending = true;
 }
 
 void BubbleActivityAggregator::reset()
@@ -80,6 +82,7 @@ void BubbleActivityAggregator::reset()
     _active = false;
     _paused = true;
     _completedWindowRevision = 0;
+    _segmentPending = false;
     _droppedWindowCount = 0;
     _unobservedWindowCount = 0;
 }
@@ -133,6 +136,8 @@ void BubbleActivityAggregator::completeWindow(unsigned long nextWindowStartedAtM
         const uint8_t tail = (_completedHead + _completedCount) % COMPLETED_WINDOW_CAPACITY;
         BubbleActivityWindow& completed = _completedWindows[tail];
         completed = _currentWindow;
+        completed.startsNewSegment = _segmentPending;
+        _segmentPending = false;
         completed.pressureSampleCount = _pressureSampleCount;
         completed.averagePressureDeltaPa =
             _pressureDeltaSum / static_cast<float>(_pressureSampleCount);

@@ -33,6 +33,7 @@ public:
 
     void onRunning(unsigned long nowMs);
     void onPaused(unsigned long nowMs);
+    void onInvalidSample(unsigned long nowMs);
     bool processSample(unsigned long nowMs, float pressurePa);
 
     bool isCalibrating() const;
@@ -66,7 +67,10 @@ private:
     Mode _mode = Mode::UNCALIBRATED;
     DetectionState _detectionState = DetectionState::IDLE;
     bool _paused = true;
+    bool _requiresRelease = false;
     unsigned long _calibrationStartedAtMs = 0;
+    unsigned long _lastCalibrationObservationMs = 0;
+    bool _calibrationObservationValid = false;
     float _calibrationBlocks[MAX_CALIBRATION_BLOCKS] = {};
     float _calibrationNoiseBlocks[MAX_CALIBRATION_BLOCKS] = {};
     size_t _calibrationBlockCount = 0;

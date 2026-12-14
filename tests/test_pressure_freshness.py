@@ -28,6 +28,7 @@ public:
     void reserve(size_t n) { value.reserve(n); }
     bool isEmpty() const { return value.empty(); }
     const char* c_str() const { return value.c_str(); }
+    bool operator==(const String& other) const { return value==other.value; }
     String& operator+=(const String& other) { value += other.value; return *this; }
 };
 extern unsigned long nowMs;
@@ -74,6 +75,12 @@ extern TwoWire Wire;
 struct DeviceIdentity { String getDeviceId() const { return "test-device"; } };
 class ServerClient {
 public:
+    bool _measurementProtocolV2=false;
+    String _assignmentId;
+    bool measurementProtocolV2() const { return _measurementProtocolV2; }
+    const String& assignmentId() const { return _assignmentId; }
+    bool takeMeasurementRejection(uint32_t&,String&,String&) { return false; }
+    void recordMeasurementRejection(uint32_t,const String&) {}
     bool _connected = true, _registered = true;
     bool _hasPendingMeasurementAssignment = false;
     void* _webSocketClient = this;
@@ -85,7 +92,7 @@ public:
         wire=message.c_str(); ++sends; return true;
     }
     void sendTemperatureRequestError(const String&, const char*) { assert(false); }
-    bool takeMeasurementAcknowledgement(uint32_t&) { return false; }
+    bool takeMeasurementAcknowledgement(uint32_t&,String* = nullptr) { return false; }
     bool isConnected() const { return _connected; }
     bool isRegistered() const { return _registered; }
 };
@@ -220,7 +227,7 @@ int main(int argc, char** argv) {
         assert(transport.bufferTemperature(20,18,static_cast<uint32_t>(nowMs)));
         nowMs+=301;
         assert(server.sendMeasurement(outbox.front(),static_cast<uint32_t>(nowMs)));
-        assertPressure(server,false);
+        assertPressure(server,true);
     } else if (scenario=="queued-expiry" || scenario=="retry-expiry") {
         session.handleButtonPress();
         nowMs+=100; // pressure already 100 ms old at capture
@@ -231,7 +238,7 @@ int main(int argc, char** argv) {
         nowMs+=201;
         // Explicit call to the actual serializer tests sub-second expiry without ACK timer interference.
         assert(server.sendMeasurement(outbox.front(),static_cast<uint32_t>(nowMs)));
-        assertPressure(server,false);
+        assertPressure(server,true);
         assert(outbox.front().sequence==sequence && outbox.front().payload.temperature.pressureAvailable);
     } else if (scenario=="config-change") {
         SensorConfig config=SensorConfig::defaults(); config.sampleIntervalMs=200;

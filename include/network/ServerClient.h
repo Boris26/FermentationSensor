@@ -31,6 +31,8 @@ public:
     uint32_t connectionGeneration() const { return _connectionGeneration; }
 
     const String& finishedBeerId() const;
+    const String& assignmentId() const { return _assignmentId; }
+    bool measurementProtocolV2() const { return _measurementProtocolV2; }
 
     const GatewayEndpoint& endpoint() const;
 
@@ -45,14 +47,19 @@ public:
     bool sendMeasurement(const OutboxEntry& measurement, uint32_t nowMs, const String& requestId = "");
     bool sendMeasurementState(MeasurementState state);
 
-    bool takeMeasurementAcknowledgement(uint32_t& sequence);
+    bool takeMeasurementAcknowledgement(uint32_t& sequence, String* assignmentId = nullptr);
+    bool takeMeasurementRejection(uint32_t& sequence, String& assignmentId, String& code);
+    void recordMeasurementRejection(uint32_t sequence, const String& code);
+    uint32_t rejectedMeasurementCount() const { return _rejectedMeasurementCount; }
+    uint32_t lastRejectedSequence() const { return _lastRejectedSequence; }
+    const String& lastRejectionCode() const { return _lastRejectionCode; }
     bool takeRegistrationEstablished();
     bool takeStopMeasurementRequest();
     bool sendStopMeasurementAck();
-    bool takeMeasurementAssignment(String& beerId, bool& acknowledgementRequired);
-    bool assignFinishedBeerContext(const String& beerId);
-    bool sendAssignMeasurementAck(const String& beerId);
-    bool takeTemperatureRequest(String& requestId);
+    bool takeMeasurementAssignment(String& beerId, bool& acknowledgementRequired, String* assignmentId = nullptr);
+    bool assignFinishedBeerContext(const String& beerId, const String& assignmentId = "");
+    bool sendAssignMeasurementAck(const String& beerId, const String& assignmentId = "");
+    bool takeTemperatureRequest(String& requestId, String* assignmentId = nullptr);
     bool takeTemperatureControlState(TemperatureControlState& state);
     void clearTemperatureControlState();
     bool sendTemperatureRequestSupport();
@@ -60,6 +67,7 @@ public:
     void clearFinishedBeerContext();
 
     static bool isSafeFinishedBeerId(const String& beerId);
+    static bool isSafeAssignmentId(const String& assignmentId);
 
 
 private:
@@ -101,7 +109,7 @@ private:
         const String& message
     );
 
-    void queueMeasurementAssignment(const String& beerId, bool acknowledgementRequired);
+    void queueMeasurementAssignment(const String& beerId, bool acknowledgementRequired, const String& assignmentId = "");
 
 
     DeviceIdentity& _deviceIdentity;
@@ -122,13 +130,25 @@ private:
     uint32_t _connectionGeneration = 0;
     bool _registrationEstablished = false;
     String _finishedBeerId;
+    String _assignmentId;
+    bool _measurementProtocolV2 = false;
+    String _measurementAcknowledgementAssignmentId;
+    bool _hasMeasurementRejection = false;
+    uint32_t _measurementRejectionSequence = 0;
+    String _measurementRejectionAssignmentId;
+    String _measurementRejectionCode;
+    uint32_t _rejectedMeasurementCount = 0;
+    uint32_t _lastRejectedSequence = 0;
+    String _lastRejectionCode;
     bool _hasMeasurementAcknowledgement = false;
     uint32_t _measurementAcknowledgementSequence = 0;
     uint8_t _pendingStopMeasurementRequests = 0;
     bool _hasPendingMeasurementAssignment = false;
     String _pendingMeasurementAssignment;
+    String _pendingAssignmentId;
     bool _assignmentAcknowledgementRequired = false;
     String _pendingTemperatureRequest;
+    String _pendingTemperatureRequestAssignmentId;
     String _lastTemperatureRequest;
 
     uint8_t _failedConnectionCycles = 0;

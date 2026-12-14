@@ -22,7 +22,8 @@ public:
     bool bufferTemperature(
         float beerTemperature,
         float ambientTemperature,
-        uint32_t measuredAtMs
+        uint32_t measuredAtMs,
+        bool startsNewSegment = false
     );
     bool lastTemperatureIsEquivalent(float beer, float ambient) const;
     void sendRequestedTemperature(
@@ -30,7 +31,9 @@ public:
         float beer,
         bool beerValid,
         float ambient,
-        bool ambientValid
+        bool ambientValid,
+        const char* assignmentId = "",
+        bool startsNewSegment = false
     );
     void resetRuntimeState();
 

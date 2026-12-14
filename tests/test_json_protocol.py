@@ -50,6 +50,14 @@ SerialStub Serial;
 constexpr size_t MAX_BODY=2048;
 class ServerClient {
 public:
+    bool _measurementProtocolV2=false, _hasMeasurementRejection=false;
+    String _assignmentId, _pendingAssignmentId, _measurementAcknowledgementAssignmentId;
+    String _pendingTemperatureRequestAssignmentId, _measurementRejectionAssignmentId, _measurementRejectionCode;
+    uint32_t _measurementRejectionSequence=0, _rejectedMeasurementCount=0, _lastRejectedSequence=0;
+    String _lastRejectionCode;
+    bool measurementProtocolV2() const { return _measurementProtocolV2; }
+    const String& assignmentId() const { return _assignmentId; }
+    static bool isSafeAssignmentId(const String&);
     static constexpr size_t MAX_WEBSOCKET_MESSAGE_SIZE=256;
     bool _connected=true;
     bool _registered=true,_hasMeasurementAcknowledgement=false,_registrationEstablished=false;
@@ -67,7 +75,7 @@ public:
     bool _invalidMessageLogged=false;
     unsigned long _lastInvalidMessageMs=0;
     static bool isSafeFinishedBeerId(const String&);
-    void queueMeasurementAssignment(const String&,bool);
+    void queueMeasurementAssignment(const String&,bool,const String& = "");
     void sendTemperatureRequestError(const String&,const char*) { ++busy; }
     std::string snapshot() const {
         std::ostringstream out;
@@ -114,6 +122,17 @@ int main(int argc,char** argv) {
         };
         ServerClient client;
         client.handleMessage(String(input.c_str()));
+    } else if(mode=="v2-request-context") {
+        ServerClient client; client._registered=false;
+        client.handleMessage("{\"type\":\"REGISTER_SENSOR_ACK\",\"measurementProtocol\":2,\"beerId\":\"A\"}");
+        assert(!client._registered && !client._measurementProtocolV2);
+        client.handleMessage("{\"type\":\"REGISTER_SENSOR_ACK\",\"measurementProtocol\":2,\"beerId\":\"A\",\"assignmentId\":\"1\"}");
+        assert(client._registered && client._measurementProtocolV2 && client._pendingAssignmentId=="1");
+        client._assignmentId=client._pendingAssignmentId;
+        client.handleMessage("{\"type\":\"REQUEST_TEMPERATURE_MEASUREMENT\",\"requestId\":\"12345678-1234-1234-1234-123456789abc\",\"assignmentId\":\"2\"}");
+        assert(client._pendingTemperatureRequest.isEmpty() && client.busy==1);
+        client.handleMessage("{\"type\":\"REQUEST_TEMPERATURE_MEASUREMENT\",\"requestId\":\"12345678-1234-1234-1234-123456789abc\",\"assignmentId\":\"1\"}");
+        assert(client._pendingTemperatureRequestAssignmentId=="1" && !client._pendingTemperatureRequest.isEmpty());
     } else if(mode=="message-order") {
         ServerClient client; client._registered=false;
         client.handleMessage("{\"beerId\":\"A\",\"type\":\"REGISTER_SENSOR_ACK\"}");
@@ -283,6 +302,7 @@ class JsonProtocolTests(unittest.TestCase):
         self.assertNotIn("private-value", protected)
 
     def test_existing_messages_accept_any_field_order(self): self.run_mode("message-order")
+    def test_v2_registration_and_request_require_matching_revision(self): self.run_mode("v2-request-context")
     def test_control_sequence_and_connection_generation_survive_parser_change(self): self.run_mode("control-sequence")
 
     def test_websocket_grant_reaches_shadow_actuator_only_with_active_measurement(self):

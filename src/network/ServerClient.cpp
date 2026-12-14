@@ -205,44 +205,51 @@ bool ServerClient::sendStopMeasurementAck()
     );
 }
 
-void ServerClient::queueMeasurementAssignment(const String& beerId, bool acknowledgementRequired)
+void ServerClient::queueMeasurementAssignment(const String& beerId, bool acknowledgementRequired, const String& assignmentId)
 {
     _pendingMeasurementAssignment = beerId;
+    _pendingAssignmentId = assignmentId;
     _assignmentAcknowledgementRequired = acknowledgementRequired;
     _hasPendingMeasurementAssignment = true;
 }
 
-bool ServerClient::takeMeasurementAssignment(String& beerId, bool& acknowledgementRequired)
+bool ServerClient::takeMeasurementAssignment(String& beerId, bool& acknowledgementRequired, String* assignmentId)
 {
     if (!_hasPendingMeasurementAssignment) return false;
     beerId = _pendingMeasurementAssignment;
+    if (assignmentId) *assignmentId = _pendingAssignmentId;
     acknowledgementRequired = _assignmentAcknowledgementRequired;
     _pendingMeasurementAssignment = "";
     _hasPendingMeasurementAssignment = false;
     return true;
 }
 
-bool ServerClient::assignFinishedBeerContext(const String& beerId)
+bool ServerClient::assignFinishedBeerContext(const String& beerId, const String& assignmentId)
 {
     if (!isSafeFinishedBeerId(beerId)) return false;
+    if (!assignmentId.isEmpty() && !isSafeAssignmentId(assignmentId)) return false;
     _finishedBeerId = beerId;
+    _assignmentId = assignmentId;
     return true;
 }
 
-bool ServerClient::sendAssignMeasurementAck(const String& beerId)
+bool ServerClient::sendAssignMeasurementAck(const String& beerId, const String& assignmentId)
 {
     if (!isSafeFinishedBeerId(beerId)) return false;
+    String message = String("{\"type\":\"ASSIGN_MEASUREMENT_ACK\",\"beerId\":\"") + beerId + "\"";
+    if (_measurementProtocolV2 && !assignmentId.isEmpty()) message += String(",\"assignmentId\":\"") + assignmentId + "\"";
+    message += "}";
     return sendTextMessage(
-        String("{\"type\":\"ASSIGN_MEASUREMENT_ACK\",\"beerId\":\"") +
-            beerId + "\"}",
+        message,
         "measurement assignment ACK"
     );
 }
 
-bool ServerClient::takeTemperatureRequest(String& requestId)
+bool ServerClient::takeTemperatureRequest(String& requestId, String* assignmentId)
 {
     if (_pendingTemperatureRequest.isEmpty()) return false;
     requestId = _pendingTemperatureRequest;
+    if (assignmentId) *assignmentId = _pendingTemperatureRequestAssignmentId;
     _pendingTemperatureRequest = "";
     return true;
 }
@@ -269,7 +276,9 @@ bool ServerClient::sendTemperatureRequestError(const String& requestId, const ch
 void ServerClient::clearFinishedBeerContext()
 {
     _finishedBeerId = "";
+    _assignmentId = "";
     _hasMeasurementAcknowledgement = false;
+    _hasMeasurementRejection = false;
     _pendingTemperatureControlState = TemperatureControlState{};
     _hasPendingTemperatureControlState = false;
 }
@@ -445,6 +454,9 @@ void ServerClient::disconnect(const char* reason)
     _registered = false;
     _registrationEstablished = false;
     _pendingTemperatureRequest = "";
+    _pendingTemperatureRequestAssignmentId = "";
+    _hasMeasurementAcknowledgement = false;
+    _hasMeasurementRejection = false;
     _pendingMeasurementAssignment = "";
     _hasPendingMeasurementAssignment = false;
     _assignmentAcknowledgementRequired = false;
@@ -716,15 +728,41 @@ void ServerClient::handleMessage(const String& message)
 
     if (type.stringEquals("MEASUREMENT_ACK")) {
         uint32_t sequence;
-        if (!root.member("sequence").unsignedInteger(sequence)) return;
+        if (!_registered || !root.member("sequence").unsignedInteger(sequence)) return;
+        char assignment[20] = {};
+        if (root.member("assignmentId").exists() &&
+            (!root.member("assignmentId").copyString(assignment, sizeof(assignment)) || !isSafeAssignmentId(String(assignment)))) return;
         _measurementAcknowledgementSequence = sequence;
+        _measurementAcknowledgementAssignmentId = assignment;
         _hasMeasurementAcknowledgement = true;
+        return;
+    }
+
+    if (type.stringEquals("MEASUREMENT_REJECTED")) {
+        uint32_t sequence;
+        bool retryable = true;
+        char assignment[20] = {}, code[49] = {};
+        if (!_registered || !_measurementProtocolV2 ||
+            !root.member("sequence").unsignedInteger(sequence) ||
+            !root.member("retryable").boolean(retryable) || retryable ||
+            !root.member("code").copyString(code, sizeof(code)) || !isSafeFinishedBeerId(String(code))) return;
+        if (root.member("assignmentId").exists() &&
+            (!root.member("assignmentId").copyString(assignment, sizeof(assignment)) || !isSafeAssignmentId(String(assignment)))) return;
+        _measurementRejectionSequence = sequence;
+        _measurementRejectionAssignmentId = assignment;
+        _measurementRejectionCode = code;
+        _hasMeasurementRejection = true;
         return;
     }
 
     if (type.stringEquals("REGISTER_SENSOR_ACK")) {
         if (!_registered) {
             String finishedBeerId;
+            char revision[20] = {};
+            uint32_t protocol = 0;
+            if (root.member("measurementProtocol").exists() &&
+                !root.member("measurementProtocol").unsignedInteger(protocol)) return;
+            const bool version2 = protocol == 2;
             const auto assignment = root.member("beerId");
             if (assignment.exists()) {
                 char id[MAX_WEBSOCKET_MESSAGE_SIZE + 1];
@@ -734,8 +772,14 @@ void ServerClient::handleMessage(const String& message)
                 }
                 finishedBeerId = id;
             }
+            if (version2 && !finishedBeerId.isEmpty() &&
+                (!root.member("assignmentId").copyString(revision, sizeof(revision)) || !isSafeAssignmentId(String(revision)))) {
+                logInvalidMessage("missing_registration_assignment_revision");
+                return;
+            }
+            _measurementProtocolV2 = version2;
             // Absence means unassigned in the existing gateway contract.
-            queueMeasurementAssignment(finishedBeerId, false);
+            queueMeasurementAssignment(finishedBeerId, false, String(revision));
             _registered = true;
             _registrationEstablished = true;
             _failedConnectionCycles = 0;
@@ -751,11 +795,16 @@ void ServerClient::handleMessage(const String& message)
 
     if (type.stringEquals("ASSIGN_MEASUREMENT")) {
         char id[MAX_WEBSOCKET_MESSAGE_SIZE + 1];
+        char revision[20] = {};
         if (!root.member("beerId").copyString(id, sizeof(id)) || !isSafeFinishedBeerId(String(id))) {
             logInvalidMessage("invalid_measurement_assignment");
             return;
         }
-        queueMeasurementAssignment(String(id), true);
+        if (_measurementProtocolV2 &&
+            (!root.member("assignmentId").copyString(revision, sizeof(revision)) || !isSafeAssignmentId(String(revision)))) {
+            logInvalidMessage("missing_assignment_revision"); return;
+        }
+        queueMeasurementAssignment(String(id), true, String(revision));
         return;
     }
 
@@ -764,11 +813,18 @@ void ServerClient::handleMessage(const String& message)
         if (!_registered || !root.member("requestId").copyString(id, sizeof(id))) return;
         const String requestId(id);
         if (!isCanonicalRequestId(requestId) || requestId == _lastTemperatureRequest) return;
+        char revision[20] = {};
+        if (_measurementProtocolV2 &&
+            (!root.member("assignmentId").copyString(revision, sizeof(revision)) ||
+             !isSafeAssignmentId(String(revision)) || String(revision) != _assignmentId)) {
+            sendTemperatureRequestError(requestId, "STALE_ASSIGNMENT"); return;
+        }
         if (!_pendingTemperatureRequest.isEmpty()) {
             sendTemperatureRequestError(requestId, "SENSOR_BUSY");
         } else {
             _lastTemperatureRequest = requestId;
             _pendingTemperatureRequest = requestId;
+            _pendingTemperatureRequestAssignmentId = revision;
         }
         return;
     }
@@ -829,6 +885,13 @@ bool ServerClient::isSafeFinishedBeerId(const String& value)
     return true;
 }
 
+bool ServerClient::isSafeAssignmentId(const String& value)
+{
+    if (value.isEmpty() || value.length() > 19 || value[0] == '0') return false;
+    for (size_t i = 0; i < value.length(); ++i) if (value[i] < '0' || value[i] > '9') return false;
+    return true;
+}
+
 bool ServerClient::sendMeasurement(
     const OutboxEntry& measurement,
     uint32_t nowMs,
@@ -859,11 +922,8 @@ bool ServerClient::sendMeasurement(
         } else {
             message += "null";
         }
-        // Pressure expires independently of the queued temperature snapshot.
-        // Omission is already part of the existing optional-field contract.
-        if (measurement.payload.temperature.pressureAvailable &&
-            nowMs - measurement.capturedAtMs <=
-                measurement.payload.temperature.pressureValidForMs) {
+        // A sequence identifies immutable capture-time content, including pressure.
+        if (measurement.payload.temperature.pressureAvailable) {
             message += ",\"pressurePa\":";
             message += String(measurement.payload.temperature.pressurePa, 2);
         }
@@ -890,6 +950,14 @@ bool ServerClient::sendMeasurement(
         );
         message += ",\"windowEndAgeSeconds\":";
         message += String(measurement.ageSeconds(nowMs));
+    }
+    if (_measurementProtocolV2) {
+        if (measurement.assignmentId[0]) {
+            message += ",\"assignmentId\":\"";
+            message += measurement.assignmentId;
+            message += "\"";
+        }
+        if (measurement.startsNewSegment) message += ",\"startsNewSegment\":true";
     }
     message += "}";
     return sendTextMessage(message, "measurement", !requestId.isEmpty());
@@ -924,12 +992,32 @@ bool ServerClient::sendMeasurementState(MeasurementState state)
     return sendTextMessage(message, "measurement runtime state");
 }
 
-bool ServerClient::takeMeasurementAcknowledgement(uint32_t& sequence)
+bool ServerClient::takeMeasurementAcknowledgement(uint32_t& sequence, String* assignmentId)
 {
     if (!_hasMeasurementAcknowledgement) return false;
     sequence = _measurementAcknowledgementSequence;
+    if (assignmentId) *assignmentId = _measurementAcknowledgementAssignmentId;
     _hasMeasurementAcknowledgement = false;
     return true;
+}
+
+bool ServerClient::takeMeasurementRejection(uint32_t& sequence, String& assignmentId, String& code)
+{
+    if (!_hasMeasurementRejection) return false;
+    _hasMeasurementRejection = false;
+    sequence = _measurementRejectionSequence;
+    assignmentId = _measurementRejectionAssignmentId;
+    code = _measurementRejectionCode;
+    return true;
+}
+
+void ServerClient::recordMeasurementRejection(uint32_t sequence, const String& code)
+{
+    if (_rejectedMeasurementCount != UINT32_MAX) ++_rejectedMeasurementCount;
+    _lastRejectedSequence = sequence;
+    _lastRejectionCode = code;
+    LOG(ERROR, "MeasurementTransport", "MEASUREMENT_REJECTED sequence=%lu code=%s count=%lu",
+        static_cast<unsigned long>(sequence), code.c_str(), static_cast<unsigned long>(_rejectedMeasurementCount));
 }
 
 bool ServerClient::takeTemperatureControlState(TemperatureControlState& state)

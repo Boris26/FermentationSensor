@@ -30,7 +30,7 @@ int main() {
             subprocess.run(['g++','-std=c++17','-I',str(ROOT/'include'),str(p/'test.cpp'),str(ROOT/'src/config/SensorConfig.cpp'),'-o',str(p/'t')],check=True)
             subprocess.run([str(p/'t')],check=True)
 
-    def test_saved_log_level_applies_without_reconfiguring_measurements(self):
+    def test_persistence_migration_preserves_config_and_log_level_is_independent(self):
         storage = r'''
 #pragma once
 #include <cstddef>
@@ -107,6 +107,26 @@ int main() {
     SensorConfigService restarted(store, target);
     assert(restarted.begin() && restarted.get() == candidate);
     assert(!Log::enabled(LogLevel::INFO) && Log::enabled(LogLevel::WARN));
+
+    // Records accepted by earlier firmware must not lose unrelated settings.
+    candidate.sampleIntervalMs=777;
+    candidate.temperatureSendDeltaC=2.25f;
+    candidate.temperatureHysteresisC=1.1f;
+    for (uint32_t oldWindow : {500U, 1500U, 3599999U}) {
+        candidate.bubbleActivityWindowMs=oldWindow;
+        assert(!candidate.validate(error)); // new POST remains strict
+        assert(store.saveAndVerify(candidate)); // model previously accepted NVS
+        const auto persisted=flash.data;
+        const unsigned writes=flash.writes;
+        assert(store.load(loaded,found) && found);
+        SensorConfig expected=candidate;
+        expected.bubbleActivityWindowMs=((oldWindow+999U)/1000U)*1000U;
+        assert(loaded==expected && loaded.validate(error));
+        assert(flash.data==persisted && flash.writes==writes);
+    }
+    candidate.bubbleActivityWindowMs=0;
+    assert(store.saveAndVerify(candidate));
+    assert(!store.load(loaded,found)); // never repair genuinely invalid data
 }
 '''
         with tempfile.TemporaryDirectory() as name:
