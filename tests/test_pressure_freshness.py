@@ -98,6 +98,7 @@ PREFIX = r'''
 #include <climits>
 #include <string>
 #include "sensors/PressureSensor.h"
+#include "sensors/TemperatureSnapshot.h"
 #include "app/MeasurementTransport.h"
 #include "network/ServerClient.h"
 #include "session/MeasurementSession.h"
@@ -124,11 +125,18 @@ public:
     TemperatureTransmissionPolicy _temperaturePolicy{1.0f};
     SensorSessionCoordinator(MeasurementSession& session, MeasurementTransport& transport):
         _session(session),_transport(transport) {}
-    void queueTemperatureIfEligible(bool sequenceReady, bool newMeasurement);
+    void queueTemperatureIfEligible(bool sequenceReady, bool newMeasurement,
+        const TemperatureMeasurement& measurement);
 };
 '''
 
 HARNESS = r'''
+TemperatureMeasurement temperatureSnapshot() {
+    TemperatureMeasurement result;
+    result.beer.celsius=20; result.beer.valid=true;
+    result.ambient.celsius=18; result.ambient.valid=true;
+    return result;
+}
 void assertPressure(const ServerClient& server, bool expected, const char* value="") {
     assert(server.wire.find("\"type\":\"TEMPERATURE_MEASUREMENT\"") != std::string::npos);
     assert(server.wire.find("\"beerTemperature\":20.0") != std::string::npos);
@@ -200,13 +208,13 @@ int main(int argc, char** argv) {
         read(sensor); requested(); assertPressure(server,true,"0.00");
     } else if (scenario=="running") {
         session.handleButtonPress();
-        coordinator.queueTemperatureIfEligible(true,true);
+        coordinator.queueTemperatureIfEligible(true,true,temperatureSnapshot());
         assert(outbox.size()==1 && outbox.front().payload.temperature.pressureAvailable);
         assert(outbox.front().payload.temperature.pressureValidForMs==300);
         transport.update(true); assertPressure(server,true,"0.00");
     } else if (scenario=="running-without-pressure") {
         sensor.onSessionRunning(); // no sample since this session transition
-        session.handleButtonPress(); coordinator.queueTemperatureIfEligible(true,true);
+        session.handleButtonPress(); coordinator.queueTemperatureIfEligible(true,true,temperatureSnapshot());
         assert(outbox.size()==1 && !outbox.front().payload.temperature.pressureAvailable);
         transport.update(true); assertPressure(server,false);
     } else if (scenario=="queued-rollover") {
@@ -217,7 +225,7 @@ int main(int argc, char** argv) {
     } else if (scenario=="queued-expiry" || scenario=="retry-expiry") {
         session.handleButtonPress();
         nowMs+=100; // pressure already 100 ms old at capture
-        coordinator.queueTemperatureIfEligible(true,true);
+        coordinator.queueTemperatureIfEligible(true,true,temperatureSnapshot());
         assert(outbox.front().payload.temperature.pressureValidForMs==200);
         const uint32_t sequence=outbox.front().sequence;
         if (scenario=="retry-expiry") { transport.update(true); assertPressure(server,true,"0.00"); }

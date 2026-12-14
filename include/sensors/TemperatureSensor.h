@@ -5,6 +5,7 @@
 #include <OneWire.h>
 
 #include "sensors/TemperatureSensorId.h"
+#include "sensors/TemperatureSnapshot.h"
 #include "storage/TemperatureSensorStore.h"
 
 class TemperatureSensor
@@ -26,6 +27,7 @@ public:
     void acknowledgeSessionMeasurement();
 
     void refresh();
+    bool requestDiscovery();
     bool resetSensorAssignments();
     bool isConversionInProgress() const;
     bool areAllSensorsConnected();
@@ -59,43 +61,43 @@ public:
     void acknowledgeAmbientDiagnosticUpdate() { _ambientDiagnosticUpdatePending = false; }
     void acknowledgeBeerDiagnosticUpdate() { _beerDiagnosticUpdatePending = false; }
 
+    const TemperatureMeasurement& completedMeasurement() const { return _completed; }
+    const TemperatureSensorSnapshot& getAmbientSnapshot() const { return _health[0]; }
+    const TemperatureSensorSnapshot& getBeerSnapshot() const { return _health[1]; }
+    bool isDiscoveryInProgress() const { return _discovering; }
+    const char* getDiscoveryError() const { return _discoveryError; }
+
 private:
-    unsigned long getConversionTimeMs();
-
-    void printSensorAddress(
-        const DeviceAddress& address
-    );
-
-    TemperatureSensorId toSensorId(
-        const DeviceAddress& address
-    ) const;
-
-    bool isAmbientSensor(
-        const DeviceAddress& address
-    ) const;
-
-    bool isBeerSensor(
-        const DeviceAddress& address
-    ) const;
-
-    bool isSensorConnected(
-        const TemperatureSensorId& sensorId
-    ) const;
-
-    void updateTemperatureDiagnostic(
-        bool configured,
-        bool found,
-        bool valid,
-        bool& initialized,
-        bool& failed,
-        const char*& error,
-        bool& updatePending
-    );
-
-    uint8_t _pin;
+    void loadAssignments();
+    void startDiscovery();
+    void discoveryStep();
+    void finishDiscovery();
+    void startRole();
+    void checkRoleBusy(uint32_t now);
+    void finishRole();
+    void recordRole(const char* error, float value = DEVICE_DISCONNECTED_C);
+    bool finishCycle();
+    void updateDiagnostic(uint8_t role, const char* error);
 
     OneWire _oneWire;
-    mutable DallasTemperature _sensors;
+    static constexpr uint8_t MAX_DISCOVERED = 8;
+    TemperatureSensorId _discovered[MAX_DISCOVERED];
+    TemperatureSensorId _discoveryWork[MAX_DISCOVERED];
+    uint8_t _discoveredCount = 0;
+    uint8_t _discoveryCount = 0;
+    uint8_t _searchAttempts = 0;
+    bool _discovering = false;
+    const char* _discoveryError = nullptr;
+    bool _assignmentsReadable = false;
+    TemperatureSensorSnapshot _health[2];
+    TemperatureReading _readings[2];
+    TemperatureReading _cycleReadings[2];
+    TemperatureMeasurement _completed;
+    uint8_t _role = 0;
+    enum class RolePhase : uint8_t { Idle, WaitingForBusy, WaitingForCompletion, HoldingBus };
+    RolePhase _rolePhase = RolePhase::Idle;
+    uint8_t _busyChecks = 0;
+    uint32_t _lastBusyCheckMs = 0;
 
     TemperatureSensorStore& _sensorStore;
 
@@ -122,9 +124,8 @@ private:
     SessionMeasurementState _sessionMeasurementState = SessionMeasurementState::NONE;
     bool _conversionSessionMeasurement = false;
 
-    unsigned long _lastMeasurementMs = 0;
-    unsigned long _conversionStartedMs = 0;
-    unsigned long _conversionTimeMs = 0;
+    uint32_t _lastMeasurementMs = 0;
+    uint32_t _conversionStartedMs = 0;
     unsigned long _lastBusScanMs = 0;
 
     bool _ambientMeasurementValid = false;

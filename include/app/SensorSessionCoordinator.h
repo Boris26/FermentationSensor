@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include "session/MeasurementSession.h"
+#include "sensors/TemperatureSnapshot.h"
 
 class MeasurementButton;
 class MeasurementTransport;
@@ -38,7 +39,8 @@ public:
 private:
     void updateSensorInitialization();
     void initializeSessionIfSensorsReady();
-    void queueTemperatureIfEligible(bool sequenceReady, bool newMeasurement);
+    void queueTemperatureIfEligible(bool sequenceReady, bool newMeasurement,
+        const TemperatureMeasurement& measurement);
     void handleStopMeasurementRequests();
     void handleMeasurementAssignments();
     void applyMeasurementAssignment(const String& beerId);
@@ -62,11 +64,13 @@ private:
     MeasurementState _lastPublishedState = MeasurementState::IDLE;
     bool _hasPublishedState = false;
     bool _sensorsReady = false;
+    bool _sensorReadinessInitialized = false;
     bool _sessionInitialized = false;
     bool _initialMeasurementPending = false;
     String _temperatureRequestId;
     bool _requestConversionStarted = false;
-    unsigned long _temperatureRequestedAtMs = 0;
-    unsigned long _lastSensorCheckMs = 0;
-    unsigned long _lastSensorRecoveryScanMs = 0;
+    uint32_t _temperatureRequestedAtMs = 0;
+    uint32_t _lastSensorCheckMs = 0;
+    uint32_t _lastSensorRecoveryScanMs = 0;
+    bool _hasSensorRecoveryScan = false;
 };

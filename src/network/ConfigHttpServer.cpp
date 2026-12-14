@@ -1,6 +1,7 @@
 #include "network/ConfigHttpServer.h"
 #include "network/BoundedJson.h"
 #include "config/Config.h"
+#include "config/BuildInfo.h"
 #include "ConfigPage.h"
 #include "network/ServerClient.h"
 #include "sensors/PressureSensor.h"
@@ -119,7 +120,7 @@ const char* measurementStateName(MeasurementState state)
 
 String sensorIdString(const TemperatureSensorId& id)
 {
-    if (!id.isValid()) return "";
+    if (!id.isPresent()) return "";
     static const char HEX_DIGITS[] = "0123456789ABCDEF";
     String value;
     value.reserve(23);
@@ -145,9 +146,27 @@ void appendError(String& json, bool& first, const String& error)
     first = false;
 }
 
+// Only cached driver state is serialized here: HTTP must never touch OneWire.
+void appendTemperatureHealth(String& json, const TemperatureSensorSnapshot& state)
+{
+    json += "{\"configured\":"; json += state.configured ? "true" : "false";
+    json += ",\"present\":"; json += state.present ? "true" : "false";
+    json += ",\"assignmentError\":\""; json += jsonEscape(state.assignmentError ? state.assignmentError : "");
+    json += "\",\"lastError\":\""; json += jsonEscape(state.lastError ? state.lastError : "");
+    json += "\",\"lastAttemptMs\":"; json += String(state.lastAttemptMs);
+    json += ",\"lastSuccessMs\":"; json += String(state.lastSuccessMs);
+    json += ",\"consecutiveFailures\":"; json += String(state.consecutiveFailures);
+    json += ",\"historicalLastError\":\""; json += jsonEscape(state.historicalLastError ? state.historicalLastError : "");
+    json += "\",\"lastFailureMs\":"; json += String(state.lastFailureMs);
+    json += ",\"totalFailures\":"; json += String(state.totalFailures);
+    json += '}';
+}
+
 String statusJson(const MeasurementSession& session, const ServerClient& gateway,
     const TemperatureSensor& temperature, const PressureSensor& pressure)
 {
+    const auto& ambient = temperature.getAmbientSnapshot();
+    const auto& beer = temperature.getBeerSnapshot();
     const bool temperatureAttempted = temperature.hasMeasurementAttempted();
     const bool temperatureReady = temperature.isLastMeasurementValid();
     const bool pressureAvailable = pressure.isAvailable();
@@ -159,7 +178,12 @@ String statusJson(const MeasurementSession& session, const ServerClient& gateway
     s += measurementStateName(session.getState());
     s += "\",\"firmwareVersion\":\"";
     s += jsonEscape(FIRMWARE_VERSION_STRING);
-    s += "\",\"wifi\":{\"rssi\":"; s += String(WiFi.RSSI());
+    s += "\",\"build\":{\"commit\":\""; s += BUILD_GIT_COMMIT;
+    s += "\",\"dirty\":\""; s += BUILD_GIT_DIRTY;
+    s += "\",\"arduino\":\""; s += BUILD_ARDUINO_VERSION;
+    s += "\",\"idf\":\""; s += BUILD_IDF_VERSION;
+    s += "\",\"framework\":\""; s += jsonEscape(BUILD_FRAMEWORK_PACKAGE);
+    s += "\"},\"wifi\":{\"rssi\":"; s += String(WiFi.RSSI());
     s += "},\"gateway\":{\"connected\":"; s += gateway.isConnected() ? "true" : "false";
     s += ",\"registered\":"; s += gateway.isRegistered() ? "true" : "false";
     s += ",\"beerId\":\""; s += jsonEscape(gateway.finishedBeerId()); s += "\"}";
@@ -178,6 +202,9 @@ String statusJson(const MeasurementSession& session, const ServerClient& gateway
     if (temperature.isBeerLastMeasurementValid()) s += String(temperature.getBeerTemperature(), 2); else s += "null";
     s += ",\"detectedDeviceCount\":"; s += String(temperature.getDetectedDeviceCount());
     s += ",\"lastBusScanMs\":"; s += String(temperature.getLastBusScanMs());
+    s += ",\"conversionInProgress\":"; s += temperature.isConversionInProgress() ? "true" : "false";
+    s += ",\"ambientHealth\":"; appendTemperatureHealth(s, ambient);
+    s += ",\"beerHealth\":"; appendTemperatureHealth(s, beer);
     s += ",\"devices\":[";
 
     bool firstDevice = true;
@@ -189,8 +216,8 @@ String statusJson(const MeasurementSession& session, const ServerClient& gateway
         if (!firstDevice) s += ',';
         s += "{\"address\":\""; s += sensorIdString(id); s += "\"";
         s += ",\"role\":\"";
-        if (temperature.getAmbientSensorId().isValid() && temperature.getAmbientSensorId().equals(id)) s += "AMBIENT";
-        else if (temperature.getBeerSensorId().isValid() && temperature.getBeerSensorId().equals(id)) s += "BEER";
+        if (!ambient.assignmentError && ambient.configured && temperature.getAmbientSensorId().equals(id)) s += "AMBIENT";
+        else if (!beer.assignmentError && beer.configured && temperature.getBeerSensorId().equals(id)) s += "BEER";
         else s += "UNKNOWN";
         s += "\"}";
         firstDevice = false;
@@ -211,8 +238,12 @@ String statusJson(const MeasurementSession& session, const ServerClient& gateway
 
     s += ",\"errors\":[";
     bool firstError = true;
-    if (!temperature.getAmbientSensorId().isValid()) appendError(s, firstError, "Ambient-Temperatursensor nicht konfiguriert");
-    if (!temperature.getBeerSensorId().isValid()) appendError(s, firstError, "Bier-Temperatursensor nicht konfiguriert");
+    if (ambient.assignmentError) appendError(s, firstError, String("Ambient-Zuordnung: ") + ambient.assignmentError);
+    else if (!ambient.configured) appendError(s, firstError, "Ambient-Temperatursensor nicht konfiguriert");
+    if (beer.assignmentError) appendError(s, firstError, String("Bier-Zuordnung: ") + beer.assignmentError);
+    else if (!beer.configured) appendError(s, firstError, "Bier-Temperatursensor nicht konfiguriert");
+    if (ambient.lastError) appendError(s, firstError, String("Ambient-Messung: ") + ambient.lastError);
+    if (beer.lastError) appendError(s, firstError, String("Bier-Messung: ") + beer.lastError);
     if (temperatureAttempted && !temperatureReady) appendError(s, firstError, "Temperatursensoren liefern keine vollständige gültige Messung");
     if (!pressureAvailable) appendError(s, firstError, "Drucksensor nicht verfügbar");
     else if (pressureAttempted && !pressureReadValid) appendError(s, firstError, String("Druckmessung fehlgeschlagen: ") + pressure.getLastReadErrorName());
@@ -272,8 +303,10 @@ void ConfigHttpServer::processRequest()
         } else if (_temperatureSensor.isConversionInProgress()) {
             respond(409,"application/json","{\"success\":false,\"error\":\"temperature conversion in progress\"}");
         } else {
-            _temperatureSensor.refresh();
-            respond(200,"application/json","{\"success\":true}");
+            if (_temperatureSensor.requestDiscovery())
+                respond(200,"application/json","{\"success\":true}");
+            else
+                respond(409,"application/json","{\"success\":false,\"error\":\"temperature discovery in progress\"}");
         }
     } else if (request == "POST /api/temperature/reset") {
         if (_session.getState() != MeasurementState::IDLE) {

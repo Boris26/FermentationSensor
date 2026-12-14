@@ -1,71 +1,38 @@
-"""Static regression checks for deterministic WiFi AP selection and roaming."""
+"""Structural safety guards complement queued production-code behavior tests."""
 from pathlib import Path
 import unittest
-
-ROOT = Path(__file__).parents[1]
-NETWORK = (ROOT / "src/network/NetworkManager.cpp").read_text()
-HEADER = (ROOT / "include/network/NetworkManager.h").read_text()
-
-
+ROOT=Path(__file__).parents[1]
+NETWORK=(ROOT/'src/network/NetworkManager.cpp').read_text()
+HEADER=(ROOT/'include/network/NetworkManager.h').read_text()
+SCAN=(ROOT/'src/network/WifiScanSession.cpp').read_text()
+POLICY=(ROOT/'include/network/WifiPolicy.h').read_text()
 class WifiRoamingTests(unittest.TestCase):
-    def test_initial_connection_scans_before_connecting(self):
-        begin = NETWORK[NETWORK.index("void NetworkManager::begin") :]
-        self.assertIn("scheduleAccessPointSelection(millis(), \"initial\", false)", begin)
-        self.assertIn("access point selection=pre-connect asynchronous scan + targeted BSSID", NETWORK)
-        self.assertNotIn("WiFi.begin(_credentials.ssid.c_str(), _credentials.password.c_str());\n}", begin[:begin.index("void NetworkManager::update")])
-
-    def test_scan_is_asynchronous_with_bounded_polling_and_cleanup(self):
-        self.assertIn("WIFI_AP_SCAN_SETTLE_MS = 500", NETWORK)
-        self.assertIn("WiFi.scanNetworks(true, true)", NETWORK)
-        self.assertIn("WiFi.scanComplete()", NETWORK)
-        self.assertIn("WIFI_SCAN_RUNNING", NETWORK)
-        self.assertIn("_apScanActive", HEADER)
-        self.assertIn("esp_wifi_scan_stop()", NETWORK)
-        self.assertIn("WIFI_AP_SCAN_TIMEOUT_MS = 5000", NETWORK)
-        self.assertNotIn("delay(", NETWORK)
-        self.assertIn("WIFI_AP_SCAN_WAIT settleMs=", NETWORK)
-        self.assertIn("mode=asynchronous", NETWORK)
-        self.assertIn("WIFI_AP_SCAN_RESULT result=", NETWORK)
-        self.assertIn("durationMs=", NETWORK)
-
-    def test_only_disconnected_selection_cancels_stale_association(self):
-        selection = NETWORK[NETWORK.index("void NetworkManager::scheduleAccessPointSelection") :]
-        self.assertIn("WiFi.disconnect(false, false);", selection)
-        self.assertIn("_connectionStarted = false;", selection)
-        self.assertIn("if (!keepCurrentConnection || WiFi.status() != WL_CONNECTED)", selection)
-
-    def test_all_matching_ssid_candidates_are_logged(self):
-        self.assertIn("WiFi.SSID(i) != _credentials.ssid", NETWORK)
-        self.assertIn("WIFI_AP_CANDIDATE index=", NETWORK)
-        self.assertIn("WIFI_AP_SCAN_TARGET_MATCHES count=", NETWORK)
-        self.assertIn("WIFI_AP_SELECTED ssid=", NETWORK)
-        self.assertIn("candidateRssi > bestRssi", NETWORK)
-
-    def test_selected_ap_is_targeted_by_channel_and_bssid(self):
-        self.assertIn("connectToAccessPoint(bestChannel, bestBssid, bestRssi)", NETWORK)
-        self.assertIn("WIFI_CONNECT_SELECTED ssid=", NETWORK)
-        self.assertIn("bssid,\n        true", NETWORK)
-
-    def test_automatic_reconnect_is_disabled_so_it_cannot_race_selection(self):
-        self.assertIn("WiFi.setAutoReconnect(false);", NETWORK)
-
-    def test_weak_signal_search_requires_better_ap_before_disconnect(self):
-        self.assertIn("WIFI_ROAM_RSSI_THRESHOLD_DBM = -70", NETWORK)
-        self.assertIn("WIFI_ROAM_CHECK_INTERVAL_MS = 60000", NETWORK)
-        self.assertIn("scheduleAccessPointSelection(now, \"weak_signal\", true)", NETWORK)
-        self.assertIn("WIFI_ROAM_HYSTERESIS_DB = 10", NETWORK)
-        self.assertIn("WIFI_ROAM_COOLDOWN_MS = 300000", NETWORK)
-        self.assertIn("WIFI_AP_KEEP_CURRENT", NETWORK)
-        self.assertIn("bool isRoaming() const { return _apSelectionActive; }", HEADER)
-
-    def test_scan_failure_retries_then_uses_last_resort_automatic_connect(self):
-        self.assertIn("WIFI_AP_SCAN_RETRY_DELAY_MS = 1500", NETWORK)
-        self.assertIn("WIFI_AP_SCAN_MAX_FAILURES = 2", NETWORK)
-        self.assertIn("WIFI_AP_SCAN_RETRY_SCHEDULED", NETWORK)
-        self.assertIn("WIFI_AP_SCAN_GIVE_UP", NETWORK)
-        self.assertIn("fallback=automatic", NETWORK)
-        self.assertIn("connectAutomatically(\"scan_failure_fallback\")", NETWORK)
-
-
-if __name__ == "__main__":
-    unittest.main()
+ def test_initial_connection_scans_before_connecting(self):
+  begin=NETWORK[NETWORK.index('void NetworkManager::begin'):NETWORK.index('void NetworkManager::quiesce')]
+  self.assertIn('Action::Scan',begin);self.assertNotIn('WiFi.begin(',begin)
+ def test_no_blocking_application_wait_or_additional_task(self):
+  for code in (NETWORK,SCAN):
+   for token in ('delay(', 'vTaskDelay(', 'xTaskCreate', 'waitForConnectResult(', 'scanNetworks('):self.assertNotIn(token,code)
+  self.assertIn('sizeof(request), 0)',SCAN)
+ def test_scan_parameters_are_fully_initialized(self):
+  self.assertIn('wifi_scan_config_t config{};',SCAN)
+  self.assertIn('config.home_chan_dwell_time = 30;',SCAN)
+  self.assertIn('config.scan_time.passive = 360;',SCAN)
+ def test_result_ownership_and_native_completion_fence(self):
+  self.assertIn('postArduinoEvent(&marker)',SCAN)
+  self.assertIn('resultsValid(static_cast<uint32_t>(millis()))',SCAN)
+  self.assertIn('getScanInfoByIndex(static_cast<int>(index))',SCAN)
+ def test_selected_ap_requires_verified_new_association(self):
+  for token in ('_associationBaseline','_gotIpBaseline','same(ap.bssid,_target.bssid)','currentAp(ap)'):self.assertIn(token,NETWORK)
+ def test_bounded_failure_cache_and_candidate_work(self):
+  self.assertIn('_failed[8]',HEADER);self.assertIn('unsigned budget=8',NETWORK)
+  self.assertIn('FailureTtlMs',NETWORK)
+ def test_search_frequency_separate_from_switch_permission(self):
+  self.assertIn('WifiPolicy::searchDue',NETWORK);self.assertIn('WifiPolicy::switchAllowed',NETWORK)
+  for value in ('900000','60000','300000'):self.assertIn(value,POLICY)
+ def test_storage_and_reconnect_ownership(self):
+  self.assertLess(NETWORK.index('WiFi.persistent(false)'),NETWORK.index('WiFi.mode(WIFI_STA)'))
+  self.assertIn('esp_wifi_set_storage(WIFI_STORAGE_RAM)',NETWORK)
+  self.assertIn('WiFi.setAutoReconnect(false)',NETWORK)
+  self.assertIn('_scan.beginBarrier(now)',NETWORK)
+if __name__=='__main__':unittest.main()

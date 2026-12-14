@@ -2,6 +2,7 @@
 
 #include "app/FermentationSensorApplication.h"
 #include "config/Config.h"
+#include "config/BuildInfo.h"
 
 namespace
 {
@@ -56,6 +57,11 @@ FermentationSensorApplication::FermentationSensorApplication() :
 void FermentationSensorApplication::printBootDiagnostics()
 {
     Serial.println("Target: Arduino Nano ESP32 (ESP32-S3), persistence: NVS");
+    Serial.print("BUILD_INFO commit="); Serial.print(BUILD_GIT_COMMIT);
+    Serial.print(" dirty="); Serial.print(BUILD_GIT_DIRTY);
+    Serial.print(" arduino="); Serial.print(BUILD_ARDUINO_VERSION);
+    Serial.print(" idf="); Serial.print(BUILD_IDF_VERSION);
+    Serial.print(" framework="); Serial.println(BUILD_FRAMEWORK_PACKAGE);
     Serial.print(DEVICE_ID);
     Serial.println(" starting...");
 }
@@ -114,6 +120,8 @@ void FermentationSensorApplication::update()
     const unsigned long inputMs = millis() - partStart;
     partStart = millis();
     _networkManager.update();
+    const unsigned long wifiMs = millis() - partStart;
+    partStart = millis();
     static bool wifiWasConnected = false;
     const bool wifiConnected = _networkManager.isConnected();
     if (wifiConnected) {
@@ -123,12 +131,14 @@ void FermentationSensorApplication::update()
     }
     wifiWasConnected = wifiConnected;
     _remoteLogger.update(_sensorConfigService.get());
-    const unsigned long wifiMs = millis() - partStart;
+    const unsigned long remoteLoggerMs = millis() - partStart;
     partStart = millis();
     _wifiSetupPortal.update();
     const unsigned long portalMs = millis() - partStart;
     partStart = millis();
     _gatewayConnection.update();
+    const unsigned long socketMs = millis() - partStart;
+    partStart = millis();
     // A generation catches a disconnect/reconnect even if both edges occur
     // inside one gateway update. Never consume a grant from the old socket.
     _temperatureController.setGatewaySession(
@@ -139,12 +149,14 @@ void FermentationSensorApplication::update()
     if (_serverClient.takeTemperatureControlState(controlState)) {
         _temperatureController.setControlState(controlState);
     }
-    const unsigned long socketMs = millis() - partStart;
+    const unsigned long controlInputMs = millis() - partStart;
     partStart = millis();
     _configHttpServer.update();
     const unsigned long configServerMs = millis() - partStart;
     partStart = millis();
     _sensorSession.updateMeasurements(_measurementSequenceReady);
+    const unsigned long temperatureMs = millis() - partStart;
+    partStart = millis();
     _temperatureController.setBeerTemperature(
         _temperatureSensor.getBeerTemperature(),
         _temperatureSensor.isBeerLastMeasurementValid(),
@@ -155,6 +167,8 @@ void FermentationSensorApplication::update()
         millis(), paused,
         _serverClient.isConnected() && _serverClient.isRegistered()
     );
+    const unsigned long temperatureControlMs = millis() - partStart;
+    partStart = millis();
     static bool lastLoggedHeating = false;
     static HeatingSafetyReason lastLoggedReason = HeatingSafetyReason::NOT_STARTED;
     const bool currentHeating = _temperatureController.isHeatingRequested();
@@ -172,7 +186,7 @@ void FermentationSensorApplication::update()
         }
         lastLoggedReason = reason;
     }
-    const unsigned long temperatureMs = millis() - partStart;
+    const unsigned long heatingLogMs = millis() - partStart;
     partStart = millis();
     _statusController.update(
         _measurementSequenceReady, _sensorSession.sensorsReady()
@@ -209,10 +223,14 @@ void FermentationSensorApplication::update()
         Serial.print("  MaintenanceConsole.update: "); Serial.print(maintenanceMs); Serial.println(" ms");
         Serial.print("  MeasurementButton.update: "); Serial.print(inputMs); Serial.println(" ms");
         Serial.print("  NetworkManager.update: "); Serial.print(wifiMs); Serial.println(" ms");
+        Serial.print("  RemoteLogger.update/WiFi notification: "); Serial.print(remoteLoggerMs); Serial.println(" ms");
         Serial.print("  WifiSetupPortal.update: "); Serial.print(portalMs); Serial.println(" ms");
         Serial.print("  ServerClient/Gateway.update: "); Serial.print(socketMs); Serial.println(" ms");
+        Serial.print("  TemperatureController.gatewayInput: "); Serial.print(controlInputMs); Serial.println(" ms");
         Serial.print("  ConfigHttpServer.update: "); Serial.print(configServerMs); Serial.println(" ms");
-        Serial.print("  TemperatureSensor.update: "); Serial.print(temperatureMs); Serial.println(" ms");
+        Serial.print("  SensorSessionCoordinator.updateMeasurements: "); Serial.print(temperatureMs); Serial.println(" ms");
+        Serial.print("  TemperatureController.update: "); Serial.print(temperatureControlMs); Serial.println(" ms");
+        Serial.print("  Heating RemoteLogger: "); Serial.print(heatingLogMs); Serial.println(" ms");
         Serial.print("  StatusController.update: "); Serial.print(statusMs); Serial.println(" ms");
         Serial.print("  Session/PressureSensor.update: "); Serial.print(sessionAndPressureMs); Serial.println(" ms");
         Serial.print("  MeasurementTransport.update: "); Serial.print(transportMs); Serial.println(" ms");

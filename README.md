@@ -38,9 +38,11 @@ Die Belegung meidet die nativen USB-Leitungen GPIO19/GPIO20 sowie die Strapping-
 
 Zwei DS18B20 werden asynchron ausgelesen und anhand ihrer persistenten IDs den Rollen `Ambient` und `Beer` zugeordnet. Der LWLP5000 läuft am Standard-I2C-Bus; Kalibrierung, Baseline, Rauschfilter, Bubble-Erkennung und Messfenster bleiben unverändert. Der Taster wechselt `RUNNING -> PAUSED -> RUNNING`. Der `StatusController` bleibt der zentrale Writer für die fachlichen LED-Zustände und stellt nach einem temporären Sensorfehler den vorherigen Zustand wieder her.
 
+Bekannte DS18B20 werden direkt über ihre validierte ROM-Adresse angesprochen. `TemperatureSensor` besitzt den OneWire-Bus exklusiv; HTTP liest ausschließlich gespeicherte Diagnosen. Jede Rolle erhält eine eigene asynchrone Konvertierung mit mindestens 750 ms Wartezeit (beide zusammen etwa 1,5 s). Der Treiber verlangt separate Versorgung und prüft Konvertierungsstart/-abschluss sowie Scratchpad-CRC. Parasitäre Versorgung wird als Fehler gemeldet. Messwerte, Zeitstempel und Fehlerhistorie werden pro Rolle geführt; ein ungültiger oder veralteter Bierwert sperrt die Heizungsregelung. Discovery erfolgt begrenzt und getrennt von Messungen; ungültige oder doppelte persistierte Zuordnungen werden angezeigt und nicht automatisch ersetzt. Details und Hardwaregrenzen stehen im [Temperatur-Abschlussbericht](docs/temperature-fix-2026-12-14.md).
+
 ## WLAN und Gateway
 
-Die Firmware nutzt den nativen ESP32-Stack aus `<WiFi.h>`. `NetworkManager` verbindet genau eine gespeicherte SSID, protokolliert Statuswechsel und versucht Verbindungen mit begrenzter Wiederholrate erneut. Nach einer Verbindung werden SSID, BSSID, Kanal, RSSI, IP, Gateway und DNS ausgegeben. Es gibt keine Scan-, Multi-SSID- oder Roaming-Sonderlogik.
+Die Firmware nutzt den ESP32-Stack und verbindet eine gespeicherte SSID. `NetworkManager` koordiniert asynchrone AP-Auswahl, gezielte BSSID-Verbindungen und Recovery. Eine bestehende Verbindung bleibt während der Suche erhalten. Die WLAN-Überarbeitung und ihre Validierungsgrenzen sind im [aktuellen WLAN-Bericht](docs/wifi-fix-2026-12-14.md) dokumentiert; ältere Analyseberichte beschreiben jeweils ihren damaligen Stand.
 
 Ohne gespeicherte Zugangsdaten startet `FERM-01-Setup` als SoftAP mit dem bestehenden HTTP-Setup-Portal. Die Gateway-Erkennung verwendet DNS-SD über Multicast-UDP. Das WebSocket-Protokoll läuft über `ArduinoHttpClient` mit dem ESP32-`WiFiClient`.
 
@@ -100,4 +102,6 @@ Ohne echte Hardware lassen sich Build und Hosttests prüfen. Auf einem Nano ESP3
 
 ## Zentrales VictoriaLogs-Logging
 
-Remote Logging sendet `ERROR`, `WARNING`, `CRITICAL`, Verbindungs- und Neustartmeldungen direkt an VictoriaLogs. Das erweiterte Logging kann über die Konfigurationsoberfläche aktiviert werden; dann werden vollständige Serial-Zeilen zusätzlich als `DEBUG` übertragen. Serielle Ausgaben bleiben unverändert auf der Konsole erhalten. Passwort-, WLAN-SSID-, Credential-, Token- und Secret-Zeilen werden redigiert. Fehler werden nicht dedupliziert oder künstlich begrenzt.
+Remote Logging sendet `ERROR`, `WARNING`, `CRITICAL`, Verbindungs- und Neustartmeldungen direkt an VictoriaLogs. Das erweiterte Logging kann über die Konfigurationsoberfläche aktiviert werden; dann werden vollständige Serial-Zeilen zusätzlich als `DEBUG` übertragen. Serielle Ausgaben bleiben unverändert auf der Konsole erhalten. Passwort-, Passphrase-, WLAN-SSID-, Credential-, Token-, PSK- und Secret-Zeilen werden remote redigiert. BSSID-Diagnosen bleiben erhalten; BSSID wird nicht mehr irrtümlich als SSID erkannt. Strukturierte WLAN-Diagnosen enthalten keine Zugangsdaten. Fehler werden nicht dedupliziert oder künstlich begrenzt.
+
+Die Firmware zeigt beim Start (`BUILD_INFO`) und auf der bestehenden Statusseite den vollständigen Git-Commit, den Build-Dirty-Status sowie Arduino-, ESP-IDF- und Framework-Paketversion. Der Dirty-Status berücksichtigt auch nicht ignorierte unversionierte Dateien. Diese Werte beschreiben den Buildzeitpunkt; Änderungen nach dem Flashen verändern sie nicht. Ohne verfügbare Git-Metadaten wird `unknown` angezeigt.

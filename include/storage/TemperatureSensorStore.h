@@ -12,6 +12,11 @@ public:
 
     bool begin();
 
+    // Keep configured flags and raw ROMs even when their validation fails.
+    // false distinguishes a storage error from an empty configuration.
+    bool readAssignments(TemperatureSensorId& ambient, bool& hasAmbient,
+                         TemperatureSensorId& beer, bool& hasBeer) const;
+
     bool hasAmbientSensor() const;
     bool hasBeerSensor() const;
 

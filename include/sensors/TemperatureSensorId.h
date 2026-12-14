@@ -8,7 +8,7 @@ struct TemperatureSensorId
 
     uint8_t bytes[SIZE] = {};
 
-    bool isValid() const
+    bool isPresent() const
     {
         for (size_t i = 0; i < SIZE; ++i) {
             if (bytes[i] != 0) {
@@ -17,6 +17,22 @@ struct TemperatureSensorId
         }
 
         return false;
+    }
+
+    bool isValid() const
+    {
+        if (bytes[0] != 0x28) return false;
+        uint8_t crc = 0;
+        for (size_t i = 0; i < SIZE - 1; ++i) {
+            uint8_t value = bytes[i];
+            for (uint8_t bit = 0; bit < 8; ++bit) {
+                const bool mix = (crc ^ value) & 1;
+                crc >>= 1;
+                if (mix) crc ^= 0x8c;
+                value >>= 1;
+            }
+        }
+        return crc == bytes[SIZE - 1];
     }
 
     bool equals(const TemperatureSensorId& other) const

@@ -12,39 +12,7 @@ from test_temperature_scheduling import STUBS as SENSOR_STUBS
 ROOT = Path(__file__).resolve().parents[1]
 STUBS = dict(SENSOR_STUBS)
 STUBS.update({
-    "Arduino.h": ARDUINO + '\nconstexpr int HEX = 16;\n',
-    "DallasTemperature.h": r'''
-#pragma once
-#include "Arduino.h"
-#include "OneWire.h"
-#include <cassert>
-#include <cstring>
-using DeviceAddress = uint8_t[8];
-constexpr float DEVICE_DISCONNECTED_C = -127.0f;
-extern int conversions, scans, reads;
-extern unsigned long busStartedAt;
-extern bool busConverting;
-extern float nextBeer, convertedBeer;
-class DallasTemperature {
-public:
-    explicit DallasTemperature(OneWire*) {}
-    void begin() { assert(!busConverting || millis()-busStartedAt>=750); ++scans; }
-    void setWaitForConversion(bool wait) { assert(!wait); }
-    int getDeviceCount() const { return 2; }
-    bool getAddress(DeviceAddress& address, int index) const {
-        std::memset(address,0,sizeof(address)); address[0]=index+1; return true;
-    }
-    int getResolution(const DeviceAddress&) const { return 12; }
-    void requestTemperatures() {
-        assert(!busConverting || millis()-busStartedAt>=750);
-        busConverting=true; busStartedAt=millis(); convertedBeer=nextBeer; ++conversions;
-    }
-    float getTempC(const DeviceAddress& address) {
-        assert(millis()-busStartedAt>=750); ++reads;
-        return address[0]==1 ? 17.0f : convertedBeer;
-    }
-};
-''',
+    "Arduino.h": ARDUINO.replace("extern unsigned long nowMs;", "extern uint32_t nowMs;") + '\nconstexpr int HEX = 16;\n',
     "sensors/PressureSensor.h": r'''
 #pragma once
 #include "sensors/BubbleActivityAggregator.h"
@@ -85,7 +53,7 @@ class TemperatureController { public: void clearControlState() {} };
 ''',
     "network/RemoteLogger.h": r'''
 #pragma once
-class RemoteLogger { public: void error(const char*,const char*) {} };
+class RemoteLogger { public: void error(const char*,const char*) {} void info(const char*,const char*) {} };
 ''',
     "network/ServerClient.h": r'''
 #pragma once
@@ -143,9 +111,9 @@ HARNESS = r'''
 #include <climits>
 #include <string>
 SerialStub Serial;
-unsigned long nowMs=0, busStartedAt=0;
+uint32_t nowMs=0, busStartedAt=0;
 int conversions=0, scans=0, reads=0, clearCalls=0;
-bool busConverting=false;
+bool busConverting=false, corruptBeer=false;
 float nextBeer=20, convertedBeer=20;
 class Sequences:public MeasurementSequenceSource {
 public:
@@ -174,17 +142,25 @@ struct Fixture {
         coordinator.updateMeasurements(true);
         assert(nowMs==time); // No waits advance the controlled clock.
     }
-    void at(unsigned long time) { nowMs=time; update(); }
-    void boot(unsigned long base) {
-        nowMs=base; coordinator.begin(); update(); assert(conversions==1);
-        at(base+750); assert(!temperature.isConversionInProgress());
-        at(base+1000); assert(coordinator.sensorsReady());
+    void at(uint32_t time) { nowMs=time; update(); }
+    void finish() {
+        assert(temperature.isConversionInProgress());
+        at(busStartedAt+749); assert(temperature.isConversionInProgress());
+        at(busStartedAt+750); // ambient result and beer start
+        at(busStartedAt+749); assert(temperature.isConversionInProgress());
+        at(busStartedAt+750);
+        assert(!temperature.isConversionInProgress());
+    }
+    void boot(uint32_t base) {
+        nowMs=base; coordinator.begin(); update(); // one bounded discovery tick
+        update(); assert(conversions==1);
+        finish(); assert(coordinator.sensorsReady());
     }
     void press() { button.pressed=true; coordinator.updateSessionInput(); }
     void start() { press(); assert(session.isRunning()); }
     void stop() { ++server.stops; coordinator.updateSessionInput(); assert(!session.isActive()); }
     void initial(unsigned long startAt) {
-        nowMs=startAt; start(); update(); at(startAt+750);
+        nowMs=startAt; start(); update(); finish();
         assert(outbox.size()==1 && !temperature.isSessionMeasurementReady());
     }
     void demand() { server.request="independent"; update(); }
@@ -196,104 +172,134 @@ struct Fixture {
 };
 int main(int argc,char** argv) {
     assert(argc==2); std::string scenario=argv[1]; Fixture f;
+    const uint32_t base=scenario=="rollover" ? UINT32_MAX-2000 : 0;
     if(scenario=="boot-health-survives") {
-        f.coordinator.begin(); ++f.server.stops; f.update();
+        f.coordinator.begin(); ++f.server.stops; f.update(); f.update();
         assert(conversions==1 && f.temperature.isConversionInProgress());
-        f.at(750); assert(f.temperature.isBeerLastMeasurementValid());
+        f.finish(); assert(f.temperature.isBeerLastMeasurementValid());
         assert(!f.temperature.isSessionMeasurementReady() && f.outbox.empty()); return 0;
     }
-    unsigned long base=scenario=="rollover" ? ULONG_MAX-1499 : 0;
     f.boot(base);
+    if(scenario=="partial-before-recovery") {
+        nowMs=base+6000; corruptBeer=true; f.demand(); f.finish();
+        assert(f.server.errors==0 && f.server.sent.size()==1);
+        assert(f.server.sent[0].requestId=="independent");
+        assert(f.server.sent[0].entry.payload.temperature.ambientTemperature==17);
+        assert(f.temperature.completedMeasurement().ambient.valid);
+        assert(!f.temperature.completedMeasurement().beer.valid);
+        assert(!f.coordinator.sensorsReady());
+        corruptBeer=false; f.update(); f.finish();
+        assert(f.coordinator.sensorsReady() && f.server.sent.size()==1);
+        return 0;
+    }
+    if(scenario=="expired-request-new-id") {
+        nextBeer=22; f.demand();
+        nowMs+=5000; f.server.request="replacement"; f.update();
+        assert(f.server.errors==1 && f.server.sent.empty());
+        f.at(busStartedAt+750); // delayed old request completes
+        assert(!f.temperature.isConversionInProgress() && f.server.sent.empty());
+        nextBeer=23; f.update(); assert(f.temperature.isOnDemandConversion());
+        f.finish();
+        assert(f.server.sent.size()==1 && f.server.sent[0].requestId=="replacement");
+        assert(f.server.sent[0].entry.payload.temperature.beerTemperature==23);
+        return 0;
+    }
     if(scenario=="stop-before-start" || scenario=="refresh-health-survives" ||
        scenario=="reset-health-survives") {
-        if(scenario=="refresh-health-survives") f.temperature.refresh();
-        if(scenario=="reset-health-survives") assert(f.temperature.resetSensorAssignments());
-        if(scenario!="stop-before-start") assert(!f.temperature.isLastMeasurementValid());
+        if(scenario=="refresh-health-survives") {
+            f.temperature.refresh();
+            assert(f.temperature.isBeerLastMeasurementValid()); // recovery preserves completed data
+        }
+        if(scenario=="reset-health-survives") {
+            assert(f.temperature.resetSensorAssignments());
+            assert(!f.temperature.isLastMeasurementValid());
+            f.update(); // bounded explicit discovery
+        }
         f.start(); f.stop(); f.update();
         if(scenario=="stop-before-start") {
             assert(conversions==1 && !f.temperature.isConversionInProgress());
             f.at(base+59999); assert(conversions==1);
             f.at(base+60000); assert(conversions==2);
         } else {
-            assert(conversions==2); f.at(base+1750);
+            assert(conversions==2); f.finish();
             assert(f.temperature.isBeerLastMeasurementValid());
         }
         assert(!f.temperature.isSessionMeasurementReady() && f.outbox.empty()); return 0;
     }
     if(scenario=="on-demand-during-stop" || scenario=="ordinary-auto-survives") {
-        f.initial(base+1000);
-        nextBeer=22;
+        f.initial(base+2000); nextBeer=22;
         if(scenario=="on-demand-during-stop") {
-            nowMs=base+2000; f.demand(); assert(conversions==3 && f.temperature.isOnDemandConversion());
-            nowMs=base+2100; f.stop(); f.at(base+2749); assert(f.server.sent.empty());
-            f.at(base+2750); f.assertReply();
+            nowMs=base+4000; f.demand(); assert(conversions==3 && f.temperature.isOnDemandConversion());
+            nowMs+=100; f.stop(); assert(f.server.sent.empty());
+            f.finish(); f.assertReply();
             f.update(); assert(f.server.sent.size()==1 && f.outbox.empty());
-            f.at(base+60999); assert(conversions==3);
-            f.at(base+61000); assert(conversions==4);
+            f.at(base+61999); assert(conversions==3);
+            f.at(base+62000); assert(conversions==4);
         } else {
-            f.at(base+61000); assert(conversions==3);
-            nowMs=base+61100; f.stop(); f.at(base+61750);
+            f.at(base+62000); assert(conversions==3);
+            nowMs+=100; f.stop(); f.finish();
             assert(f.temperature.getBeerTemperature()==22);
             assert(f.temperature.isBeerLastMeasurementValid() && f.outbox.empty());
-            f.at(base+120999); assert(conversions==3);
-            f.at(base+121000); assert(conversions==4);
+            f.at(base+121999); assert(conversions==3);
+            f.at(base+122000); assert(conversions==4);
         }
         return 0;
     }
     if(scenario=="pending-demand-and-stop") {
         f.start(); f.server.request="independent"; ++f.server.stops; nextBeer=22;
         f.update(); assert(!f.session.isActive() && f.temperature.isOnDemandConversion());
-        f.at(base+1750); f.assertReply(); assert(f.outbox.empty()); return 0;
+        f.finish(); f.assertReply(); assert(f.outbox.empty()); return 0;
     }
     if(scenario=="initial-during-demand") {
         nextBeer=22; f.demand(); assert(conversions==2 && f.temperature.isOnDemandConversion());
-        nowMs=base+1100; f.start(); f.stop(); f.start();
-        f.at(base+1750); f.assertReply();
+        nowMs+=100; f.start(); f.stop(); f.start();
+        f.finish(); f.assertReply();
         assert(f.outbox.empty() && !f.temperature.isSessionMeasurementReady());
         nextBeer=23; f.update(); assert(conversions==3 && !f.temperature.isOnDemandConversion());
-        f.at(base+2500); assert(f.outbox.size()==1);
+        f.finish(); assert(f.outbox.size()==1);
         assert(f.outbox.front().payload.temperature.beerTemperature==23); return 0;
     }
     f.start();
+    const uint32_t sessionStart=nowMs;
     if(scenario=="simultaneous") f.server.request="independent";
     f.update(); assert(conversions==2 && !f.temperature.isOnDemandConversion());
     if(scenario=="simultaneous") {
-        f.at(base+1750); assert(f.outbox.size()==1 && f.server.sent.empty());
+        f.finish(); assert(f.outbox.size()==1 && f.server.sent.empty());
         nextBeer=22; f.update(); assert(conversions==3 && f.temperature.isOnDemandConversion());
-        f.at(base+2500); f.assertReply(); assert(f.outbox.size()==1);
-        f.at(base+60999); assert(conversions==3);
-        f.at(base+61000); assert(conversions==4); return 0;
+        f.finish(); f.assertReply(); assert(f.outbox.size()==1);
+        f.at(sessionStart+59999); assert(conversions==3);
+        f.at(sessionStart+60000); assert(conversions==4); return 0;
     }
     if(scenario=="stop-after-ready") {
-        f.sequences.fail=true; f.at(base+1750);
+        f.sequences.fail=true; f.finish();
         assert(f.temperature.isSessionMeasurementReady() && f.outbox.empty());
         f.stop(); assert(!f.temperature.isSessionMeasurementReady());
         f.sequences.fail=false; f.update(); f.transport.update(true);
         assert(f.outbox.empty() && f.server.sent.empty());
-        nextBeer=22; f.start(); f.update(); f.at(base+2500);
+        nextBeer=22; f.start(); f.update(); f.finish();
         assert(f.outbox.size()==1 && f.outbox.front().payload.temperature.beerTemperature==22);
         return 0;
     }
     if(scenario=="stop-after-buffer") {
-        f.at(base+1750); assert(f.outbox.size()==1);
+        f.finish(); assert(f.outbox.size()==1);
         f.stop(); f.transport.update(true);
         assert(f.outbox.empty() && f.server.sent.empty()); return 0;
     }
-    nowMs=base+1100;
+    nowMs+=100;
     if(scenario=="pending-demand-during-initial") {
         f.demand(); assert(!f.temperature.isOnDemandConversion()); f.stop();
-        f.at(base+1750); assert(f.outbox.empty() && f.server.sent.empty());
+        f.finish(); assert(f.outbox.empty() && f.server.sent.empty());
         nextBeer=22; f.update(); assert(conversions==3 && f.temperature.isOnDemandConversion());
-        f.at(base+2500); f.assertReply(); assert(f.outbox.empty()); return 0;
+        f.finish(); f.assertReply(); assert(f.outbox.empty()); return 0;
     }
     if(scenario=="pause-resume") {
-        f.press(); assert(f.session.isPaused()); f.at(base+1750);
+        f.press(); assert(f.session.isPaused()); f.finish();
         assert(f.temperature.isSessionMeasurementReady() && f.outbox.empty());
-        nowMs=base+1800; nextBeer=22; f.start();
-        assert(!f.temperature.isSessionMeasurementReady()); f.update(); f.at(base+2550);
+        nowMs+=50; const uint32_t resume=nowMs; nextBeer=22; f.start();
+        assert(!f.temperature.isSessionMeasurementReady()); f.update(); f.finish();
         assert(f.outbox.size()==1 && f.outbox.front().payload.temperature.beerTemperature==22);
-        f.at(base+61799); assert(conversions==3);
-        f.at(base+61800); assert(conversions==4); return 0;
+        f.at(resume+59999); assert(conversions==3);
+        f.at(resume+60000); assert(conversions==4); return 0;
     }
     if(scenario=="beer-change") {
         f.server.assignment="B"; f.server.assignmentPending=true; f.update();
@@ -303,24 +309,25 @@ int main(int argc,char** argv) {
     if(scenario=="repeated-stop") { f.stop(); assert(f.server.stopAcks==2); }
     bool restart=scenario=="restart" || scenario=="beer-change" || scenario=="rollover";
     if(restart) f.start();
-    f.at(base+1749); assert(conversions==2 && f.temperature.isConversionInProgress());
-    f.at(base+1750); assert(!f.temperature.isConversionInProgress());
-    assert(!f.temperature.isSessionMeasurementReady() && f.outbox.empty() && reads==2);
+    f.finish();
+    // Cancellation suppresses publication, but completes both addressed bus transactions.
+    assert(!f.temperature.isSessionMeasurementReady() && f.outbox.empty() && reads==4);
     if(restart) {
+        const uint32_t restarted=nowMs;
         nextBeer=22; f.update(); assert(conversions==3);
-        f.at(base+2500); assert(f.outbox.size()==1);
+        f.finish(); assert(f.outbox.size()==1);
         assert(f.outbox.front().payload.temperature.beerTemperature==22);
         f.transport.update(true); assert(f.server.sent.size()==1);
         assert(f.server.sent[0].entry.payload.temperature.beerTemperature==22);
         if(scenario=="beer-change") assert(f.server.sent[0].beerId=="B");
         assert(f.sequences.value==101); // No sequence spent on discarded work.
-        f.at(base+61749); assert(conversions==3);
-        f.at(base+61750); assert(conversions==4);
+        f.at(restarted+59999); assert(conversions==3);
+        f.at(restarted+60000); assert(conversions==4);
     } else {
         f.update(); f.transport.update(true);
         assert(conversions==2 && f.server.sent.empty());
-        f.at(base+60999); assert(conversions==2);
-        f.at(base+61000); assert(conversions==3);
+        f.at(sessionStart+59999); assert(conversions==2);
+        f.at(sessionStart+60000); assert(conversions==3);
     }
 }
 '''
@@ -371,6 +378,7 @@ for scenario in (
     'restart', 'beer-change', 'pause-resume', 'ordinary-auto-survives', 'rollover',
     'boot-health-survives', 'refresh-health-survives', 'reset-health-survives',
     'initial-during-demand', 'pending-demand-during-initial',
+    'partial-before-recovery', 'expired-request-new-id',
 ):
     add_scenario(scenario)
 

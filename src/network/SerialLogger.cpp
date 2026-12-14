@@ -1,5 +1,6 @@
 #include "network/SerialLogger.h"
 #include "network/RemoteLogger.h"
+#include "network/SerialLogPrivacy.h"
 #undef Serial
 
 SerialLoggerOutput SerialLoggerOutputInstance;
@@ -45,9 +46,7 @@ void SerialLoggerOutput::flushLine(bool force)
     String lower = line;
     lower.toLowerCase();
 
-    if (lower.indexOf("password") >= 0 || lower.indexOf("ssid") >= 0 ||
-        lower.indexOf("credential") >= 0 || lower.indexOf("token") >= 0 ||
-        lower.indexOf("secret") >= 0 || lower.indexOf("bearer") >= 0) {
+    if (SerialLogPrivacy::sensitive(line.c_str())) {
         _logger->debugSerialLine("Serial", "[REDACTED_SENSITIVE_SERIAL_LINE]");
         return;
     }

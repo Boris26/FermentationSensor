@@ -35,8 +35,8 @@ class TemperatureDiagnosticsTests(unittest.TestCase):
     def test_reset_only_clears_temperature_assignments_in_memory_and_nvs(self):
         self.assertIn("clearAmbientSensor", TEMP)
         self.assertIn("clearBeerSensor", TEMP)
-        self.assertIn("_ambientSensorId = TemperatureSensorId{}", TEMP)
-        self.assertIn("_beerSensorId = TemperatureSensorId{}", TEMP)
+        self.assertIn("loadAssignments();", TEMP)
+        self.assertIn("_ambientMeasurementValid = _beerMeasurementValid = _lastMeasurementValid = false", TEMP)
         self.assertIn("clearAmbientSensor", STORE)
         self.assertIn("clearBeerSensor", STORE)
 
@@ -56,9 +56,10 @@ class TemperatureDiagnosticsTests(unittest.TestCase):
             self.assertIn(expected, PAGE)
 
     def test_learning_is_conservative_without_address_order_assignment(self):
-        self.assertIn("sensorCount == 1", TEMP)
-        self.assertIn("unknownCount == 1", TEMP)
-        self.assertIn("unknownCount > 1", TEMP)
+        self.assertIn("!_health[0].configured && !_health[1].configured && _discoveredCount == 1", TEMP)
+        self.assertIn("unknown == 1", TEMP)
+        self.assertIn("!_health[0].assignmentError && !_health[1].assignmentError", TEMP)
+        self.assertIn("_assignmentsReadable && !_discoveryError", TEMP)
 
 
 if __name__ == "__main__":

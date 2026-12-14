@@ -23,7 +23,7 @@ class TemperatureSensorRecoveryTests(unittest.TestCase):
 
     def test_successful_measurement_becomes_steady_state_health_signal(self):
         self.assertIn(
-            "if (_measurementAttempted) {\n        return _lastMeasurementValid;\n    }",
+            "return _ambientMeasurementValid && _beerMeasurementValid;",
             TEMPERATURE,
         )
 

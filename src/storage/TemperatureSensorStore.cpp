@@ -42,6 +42,20 @@ bool TemperatureSensorStore::hasAmbientSensor() const
     return configuration.hasAmbient;
 }
 
+bool TemperatureSensorStore::readAssignments(
+    TemperatureSensorId& ambient, bool& hasAmbient,
+    TemperatureSensorId& beer, bool& hasBeer
+) const
+{
+    StoredTemperatureConfiguration configuration{};
+    if (!loadConfiguration(configuration)) return false;
+    ambient = toSensorId(configuration.ambient);
+    beer = toSensorId(configuration.beer);
+    hasAmbient = configuration.hasAmbient;
+    hasBeer = configuration.hasBeer;
+    return true;
+}
+
 
 bool TemperatureSensorStore::hasBeerSensor() const
 {
@@ -102,9 +116,8 @@ bool TemperatureSensorStore::saveAmbientSensor(
 
     StoredTemperatureConfiguration configuration;
 
-    loadConfiguration(
-        configuration
-    );
+    if (!loadConfiguration(configuration)) return false;
+    if (configuration.hasBeer && toSensorId(configuration.beer).equals(sensorId)) return false;
 
     memcpy(
         configuration.ambient,
@@ -133,9 +146,8 @@ bool TemperatureSensorStore::saveBeerSensor(
 
     StoredTemperatureConfiguration configuration;
 
-    loadConfiguration(
-        configuration
-    );
+    if (!loadConfiguration(configuration)) return false;
+    if (configuration.hasAmbient && toSensorId(configuration.ambient).equals(sensorId)) return false;
 
     memcpy(
         configuration.beer,
@@ -160,7 +172,7 @@ bool TemperatureSensorStore::clearAmbientSensor()
     StoredTemperatureConfiguration configuration;
 
     if (!loadConfiguration(configuration)) {
-        return true;
+        return false;
     }
 
     configuration.hasAmbient = false;
@@ -186,7 +198,7 @@ bool TemperatureSensorStore::clearBeerSensor()
     StoredTemperatureConfiguration configuration;
 
     if (!loadConfiguration(configuration)) {
-        return true;
+        return false;
     }
 
     configuration.hasBeer = false;

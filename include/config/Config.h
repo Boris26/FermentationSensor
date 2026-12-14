@@ -25,10 +25,10 @@ constexpr unsigned long SERIAL_BAUD_RATE = 115200;
 // ESP32 GPIO numbers. Numeric fallbacks keep the host-only C++ tests portable.
 #ifdef ARDUINO
 constexpr uint8_t ONE_WIRE_PIN = D2;          // GPIO5
-constexpr uint8_t MEASUREMENT_BUTTON_PIN = D6; // GPIO6
+constexpr uint8_t MEASUREMENT_BUTTON_PIN = D6; // GPIO9
 constexpr uint8_t STATUS_LED_PIN = D4;         // GPIO7
 constexpr uint8_t SENSOR_ERROR_LED_PIN = D5;   // GPIO8
-constexpr uint8_t SESSION_LED_PIN = D3;        // GPIO9
+constexpr uint8_t SESSION_LED_PIN = D3;        // GPIO6
 #else
 constexpr uint8_t ONE_WIRE_PIN = 2;
 constexpr uint8_t MEASUREMENT_BUTTON_PIN = 6;
@@ -77,8 +77,8 @@ constexpr unsigned long HEARTBEAT_INTERVAL_MS = 60000;
 
 // Sensor checks
 // Readiness is cheap to evaluate once a temperature measurement has completed.
-// A full DallasTemperature::begin() rediscovery is intentionally much less
-// frequent and is only used while the temperature sensors are unavailable.
+// Recovery requests are rate limited. Known ROMs are retried directly; only
+// missing assignments require bounded, incremental discovery.
 constexpr unsigned long SENSOR_CHECK_INTERVAL_MS = 1000;
 constexpr unsigned long SENSOR_RECOVERY_SCAN_INTERVAL_MS = 5000;
 

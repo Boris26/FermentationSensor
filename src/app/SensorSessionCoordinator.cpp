@@ -54,18 +54,18 @@ void SensorSessionCoordinator::begin()
 
 void SensorSessionCoordinator::initializeSessionIfSensorsReady()
 {
-    if (!_temperatureSensor.areAllSensorsConnected()) {
-        _sensorsReady = false;
-        Serial.println("Temperature sensors not ready.");
-        return;
+    const bool ready = _temperatureSensor.areAllSensorsConnected();
+    if (!_sensorReadinessInitialized || ready != _sensorsReady) {
+        Serial.println(ready ? "Temperature sensors ready." : "Temperature sensors not ready.");
+        _sensorReadinessInitialized = true;
     }
-    _sensorsReady = true;
+    _sensorsReady = ready;
+    if (!ready) return;
     if (!_sessionInitialized) {
         _session.begin();
         _sessionInitialized = true;
         _lastState = _session.getState();
         _status.showMeasurementState(_lastState);
-        Serial.println("Temperature sensors ready.");
         Serial.println("Measurement session initialized.");
     }
 }
@@ -74,32 +74,32 @@ void SensorSessionCoordinator::updateSensorInitialization()
 {
     if (_temperatureSensor.isConversionInProgress()) return;
 
-    const unsigned long now = millis();
-    if (now - _lastSensorCheckMs < SENSOR_CHECK_INTERVAL_MS) return;
+    const uint32_t now = static_cast<uint32_t>(millis());
+    if (static_cast<uint32_t>(now - _lastSensorCheckMs) < SENSOR_CHECK_INTERVAL_MS) return;
     _lastSensorCheckMs = now;
 
-    // First evaluate the cheap readiness state. In normal operation this uses
-    // the result of the most recent real temperature measurement and performs
-    // no DallasTemperature::begin() rediscovery.
+    // Readiness and status are passive snapshots. A recovery request queues
+    // bounded bus work owned exclusively by TemperatureSensor.
     initializeSessionIfSensorsReady();
     if (_sensorsReady) return;
 
-    // A full OneWire rediscovery is comparatively expensive on the Nano ESP32.
-    // Run it only while sensors are unavailable, and at a much lower cadence.
+    // A failed role must not create a tight retry loop or erase the other
+    // role's completed measurement while recovery is scheduled.
     if (
-        _lastSensorRecoveryScanMs != 0 &&
-        now - _lastSensorRecoveryScanMs < SENSOR_RECOVERY_SCAN_INTERVAL_MS
+        _hasSensorRecoveryScan &&
+        static_cast<uint32_t>(now - _lastSensorRecoveryScanMs) < SENSOR_RECOVERY_SCAN_INTERVAL_MS
     ) {
         return;
     }
 
     _lastSensorRecoveryScanMs = now;
+    _hasSensorRecoveryScan = true;
     _temperatureSensor.refresh();
     initializeSessionIfSensorsReady();
 }
 
 void SensorSessionCoordinator::queueTemperatureIfEligible(
-    bool sequenceReady, bool newMeasurement
+    bool sequenceReady, bool newMeasurement, const TemperatureMeasurement& measurement
 )
 {
     if (!sequenceReady || !newMeasurement || !_sessionInitialized ||
@@ -108,12 +108,12 @@ void SensorSessionCoordinator::queueTemperatureIfEligible(
     const bool forceInitialMeasurement = _initialMeasurementPending;
     if (forceInitialMeasurement && !_temperatureSensor.isSessionMeasurementReady()) return;
     if (!forceInitialMeasurement && !_temperaturePolicy.shouldSend(
-            _temperatureSensor.getBeerTemperature(),
-            _temperatureSensor.getAmbientTemperature()
+            measurement.beer.celsius,
+            measurement.ambient.celsius
         )) return;
 
-    const float beer = _temperatureSensor.getBeerTemperature();
-    const float ambient = _temperatureSensor.getAmbientTemperature();
+    const float beer = measurement.beer.celsius;
+    const float ambient = measurement.ambient.celsius;
     const bool equivalentReconnectSnapshot = !forceInitialMeasurement &&
         _temperaturePolicy.isCurrentMeasurementRequested() &&
         _transport.lastTemperatureIsEquivalent(beer, ambient);
@@ -134,25 +134,34 @@ void SensorSessionCoordinator::updateMeasurements(bool sequenceReady)
     handleMeasurementAssignments();
     handleTemperatureRequest(sequenceReady);
     const bool wasConverting = _temperatureSensor.isConversionInProgress();
+    const uint32_t previousSequence = _temperatureSensor.completedMeasurement().sequence;
     const bool newMeasurement = _temperatureSensor.update(
         !_temperatureRequestId.isEmpty() && !_requestConversionStarted
     );
-    publishTemperatureDiagnostics();
-    updateSensorInitialization();
-    if (!_temperatureSensor.isOnDemandConversion()) {
-        queueTemperatureIfEligible(sequenceReady, newMeasurement);
-        return;
-    }
+    // Snapshot the completed result before discovery/recovery can update health.
+    // The sequence also identifies completed partial and failed measurements.
+    const TemperatureMeasurement completed = _temperatureSensor.completedMeasurement();
+    const bool newResult = completed.sequence != previousSequence;
     const bool converting = _temperatureSensor.isConversionInProgress();
-    if (!wasConverting && converting) _requestConversionStarted = true;
-    if (wasConverting && !converting && _requestConversionStarted) {
-        const bool beerValid = _temperatureSensor.isBeerLastMeasurementValid();
-        const bool ambientValid = _temperatureSensor.isAmbientLastMeasurementValid();
+    if (!wasConverting && converting && _temperatureSensor.isOnDemandConversion()) {
+        _requestConversionStarted = true;
+    }
+    publishTemperatureDiagnostics();
+    if (newResult) initializeSessionIfSensorsReady();
+    if (newResult && !completed.onDemand) {
+        queueTemperatureIfEligible(sequenceReady, newMeasurement, completed);
+    }
+    // A start may fail synchronously. Conversely, an old on-demand conversion
+    // may finish after its request expired: never attach that result to a new ID.
+    const bool ownsResult = _requestConversionStarted || !wasConverting;
+    if (newResult && completed.onDemand && ownsResult && !_temperatureRequestId.isEmpty()) {
+        const bool beerValid = completed.beer.valid;
+        const bool ambientValid = completed.ambient.valid;
         if (beerValid || ambientValid) {
             _transport.sendRequestedTemperature(
                 _temperatureRequestId,
-                _temperatureSensor.getBeerTemperature(), beerValid,
-                _temperatureSensor.getAmbientTemperature(), ambientValid
+                completed.beer.celsius, beerValid,
+                completed.ambient.celsius, ambientValid
             );
         } else {
             _serverClient.sendTemperatureRequestError(_temperatureRequestId, "TEMPERATURE_READ_FAILED");
@@ -160,13 +169,16 @@ void SensorSessionCoordinator::updateMeasurements(bool sequenceReady)
         _temperatureRequestId = "";
         _requestConversionStarted = false;
     }
+    // Recovery may change live health, but cannot change the response above.
+    updateSensorInitialization();
 }
 
 void SensorSessionCoordinator::handleTemperatureRequest(bool sequenceReady)
 {
     if (!_temperatureRequestId.isEmpty()) {
         const bool connected = _serverClient.isConnected() && _serverClient.isRegistered();
-        const bool expired = millis() - _temperatureRequestedAtMs >= TEMPERATURE_REQUEST_LIFETIME_MS;
+        const bool expired = static_cast<uint32_t>(static_cast<uint32_t>(millis()) -
+            _temperatureRequestedAtMs) >= TEMPERATURE_REQUEST_LIFETIME_MS;
         if (!connected || expired) {
             if (connected) {
                 _serverClient.sendTemperatureRequestError(
@@ -185,7 +197,7 @@ void SensorSessionCoordinator::handleTemperatureRequest(bool sequenceReady)
         _serverClient.sendTemperatureRequestError(requestId, "SENSOR_BUSY");
     } else {
         _temperatureRequestId = requestId;
-        _temperatureRequestedAtMs = millis();
+        _temperatureRequestedAtMs = static_cast<uint32_t>(millis());
     }
 }
 
@@ -312,6 +324,10 @@ void SensorSessionCoordinator::publishTemperatureDiagnostics()
                 message += _temperatureSensor.getAmbientDiagnosticError();
             }
             _remoteLogger.error("TemperatureSensor", message.c_str());
+        } else {
+            String message = "TEMPERATURE_SENSOR_RECOVERED role=AMBIENT sensorId=";
+            message += sensorId;
+            _remoteLogger.info("TemperatureSensor", message.c_str());
         }
         _temperatureSensor.acknowledgeAmbientDiagnosticUpdate();
     }
@@ -326,6 +342,10 @@ void SensorSessionCoordinator::publishTemperatureDiagnostics()
                 message += _temperatureSensor.getBeerDiagnosticError();
             }
             _remoteLogger.error("TemperatureSensor", message.c_str());
+        } else {
+            String message = "TEMPERATURE_SENSOR_RECOVERED role=BEER sensorId=";
+            message += sensorId;
+            _remoteLogger.info("TemperatureSensor", message.c_str());
         }
         _temperatureSensor.acknowledgeBeerDiagnosticUpdate();
     }

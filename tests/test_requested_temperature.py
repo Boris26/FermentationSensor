@@ -4,6 +4,8 @@ import unittest
 from pathlib import Path
 
 from test_temperature_cancellation import run_cancellation_scenario
+from test_temperature_scheduling import STUBS
+from support.temperature_wire_harness import WIRE, STORE
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,136 +49,97 @@ class RequestedTemperatureTests(unittest.TestCase):
     def test_real_temperature_routine_serializes_conversions_and_preserves_automatic_schedule(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
-            (path / "Arduino.h").write_text("""
-#pragma once
-#include <stddef.h>
-#include <stdint.h>
-unsigned long millis();
-struct SerialStub {
-    template <typename... Args> void print(Args...) {}
-    template <typename... Args> void println(Args...) {}
-};
-extern SerialStub Serial;
-constexpr int HEX = 16;
-""")
-            (path / "OneWire.h").write_text("""
-#pragma once
-class OneWire {
-public:
-    explicit OneWire(uint8_t) {}
-};
-""")
-            (path / "storage").mkdir()
-            (path / "storage/TemperatureSensorStore.h").write_text("""
-#pragma once
-#include "sensors/TemperatureSensorId.h"
-class TemperatureSensorStore {
-public:
-    bool hasAmbientSensor() const { return true; }
-    bool hasBeerSensor() const { return true; }
-    TemperatureSensorId loadAmbientSensor() const { return TemperatureSensorId{{1}}; }
-    TemperatureSensorId loadBeerSensor() const { return TemperatureSensorId{{2}}; }
-    bool saveAmbientSensor(const TemperatureSensorId&) { return true; }
-    bool saveBeerSensor(const TemperatureSensorId&) { return true; }
-    bool clearAmbientSensor() { return true; }
-    bool clearBeerSensor() { return true; }
-};
-""")
-            (path / "DallasTemperature.h").write_text("""
-#pragma once
-#include <assert.h>
-#include <string.h>
-#include "OneWire.h"
-using DeviceAddress = uint8_t[8];
-constexpr float DEVICE_DISCONNECTED_C = -127.0f;
-extern int conversions;
-extern float beerTemperature;
-extern unsigned long readyAt;
-class DallasTemperature {
-public:
-    explicit DallasTemperature(OneWire*) {}
-    void begin() {}
-    void setWaitForConversion(bool wait) { assert(!wait); }
-    int getDeviceCount() const { return 2; }
-    bool getAddress(DeviceAddress& address, int index) {
-        memset(address, 0, sizeof(address));
-        address[0] = index + 1;
-        return true;
-    }
-    int getResolution(const DeviceAddress&) const { return 12; }
-    void requestTemperatures() {
-        assert(millis() >= readyAt);
-        readyAt = millis() + 750;
-        ++conversions;
-    }
-    float getTempC(const DeviceAddress& address) {
-        assert(millis() >= readyAt);
-        return address[0] == 1 ? 17.0f : beerTemperature;
-    }
-};
-""")
-            (path / "main.cpp").write_text("""
+            stubs = dict(STUBS)
+            stubs["OneWire.h"] = WIRE
+            stubs["storage/TemperatureSensorStore.h"] = STORE
+            stubs["DallasTemperature.h"] = "#pragma once\n#include <stdint.h>\nusing DeviceAddress = uint8_t[8];\nconstexpr float DEVICE_DISCONNECTED_C = -127;\n"
+            for name, body in stubs.items():
+                file = path / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(body)
+            (path / "main.cpp").write_text(r"""
 #include "sensors/TemperatureSensor.h"
-
 SerialStub Serial;
-int conversions = 0;
-float beerTemperature = 18.0f;
-unsigned long readyAt = 0;
-unsigned long nowMs = 0;
+uint32_t nowMs = 0;
 unsigned long millis() { return nowMs; }
-
+namespace wire { Device devices[2]; int operations=0, searches=0, conversions=0, reads=0; bool failSearch=false; }
 int main() {
     TemperatureSensorStore store;
     TemperatureSensor sensor(2, store);
+    wire::devices[1].value = 18;
     sensor.begin();
-
+    for (int i=0; i<20 && sensor.isDiscoveryInProgress(); ++i) sensor.update();
+    assert(!sensor.isDiscoveryInProgress());
     assert(!sensor.update());
     nowMs = 300;
     assert(!sensor.update(true));
     assert(!sensor.isOnDemandConversion());
-    assert(conversions == 1);
+    assert(wire::conversions == 1);
     nowMs = 750;
+    assert(!sensor.update(true));
+    assert(wire::conversions == 2);
+    nowMs = 1500;
     assert(sensor.update(true));
-    assert(sensor.getBeerTemperature() == 18.0f);
+    assert(sensor.getBeerTemperature() == 18);
 
-    beerTemperature = 19.0f;
+    wire::devices[1].value = 19;
     assert(!sensor.update(true));
     assert(sensor.isOnDemandConversion());
-    assert(conversions == 2);
-    nowMs = 1499;
+    assert(wire::conversions == 3);
+    nowMs = 2249;
     assert(!sensor.update());
-    assert(sensor.getBeerTemperature() == 18.0f);
-    nowMs = 1500;
-    assert(sensor.update());
-    assert(sensor.getBeerTemperature() == 19.0f);
-
-    beerTemperature = DEVICE_DISCONNECTED_C;
-    assert(!sensor.update(true));
+    assert(sensor.getBeerTemperature() == 18);
     nowMs = 2250;
     assert(!sensor.update());
+    nowMs = 3000;
+    assert(sensor.update());
+    assert(sensor.getBeerTemperature() == 19);
+    assert(sensor.completedMeasurement().onDemand);
+
+    wire::devices[1].failConvert = true;
+    assert(!sensor.update(true));
+    nowMs = 3750;
+    assert(!sensor.update());
+    nowMs = 3850;
+    assert(!sensor.update());
+    assert(!sensor.isBeerLastMeasurementValid());
+    nowMs = 4500;
+    assert(!sensor.update());
     assert(sensor.isOnDemandConversion());
-    assert(sensor.isLastMeasurementValid());
+    assert(!sensor.isLastMeasurementValid());
+    assert(sensor.completedMeasurement().ambient.valid);
+    assert(!sensor.completedMeasurement().beer.valid);
+    assert(!sensor.isBeerLastMeasurementValid());
 
     nowMs = 59900;
-    assert(!sensor.update(false));
+    assert(!sensor.update(true)); // Too close to the automatic deadline.
     assert(!sensor.isConversionInProgress());
-    nowMs = 61500;
+    wire::devices[1].failConvert = false;
+    nowMs = 60000;
     assert(!sensor.update(false));
     assert(sensor.isConversionInProgress());
     assert(!sensor.isOnDemandConversion());
-    assert(conversions == 4);
+    assert(wire::conversions == 7);
 
-    // A session start during a conversion discards the old value and waits
-    // for the bus before starting the required fresh automatic conversion.
-    nowMs = 61600;
+    // A session start during a conversion discards the old cycle and waits
+    // for both addressed transactions before the fresh session cycle starts.
+    const uint32_t previous = sensor.completedMeasurement().sequence;
+    nowMs = 60100;
     sensor.requestImmediateMeasurement();
     assert(!sensor.update(true));
-    assert(conversions == 4);
-    nowMs = 62250;
+    assert(wire::conversions == 7);
+    nowMs = 60750;
+    assert(!sensor.update(true));
+    nowMs = 61500;
     assert(!sensor.update(true));
     assert(!sensor.isConversionInProgress());
+    assert(sensor.completedMeasurement().sequence == previous);
     assert(!sensor.update(true));
-    assert(conversions == 5);
+    assert(wire::conversions == 9);
+    assert(!sensor.isOnDemandConversion());
+    nowMs = 62250; sensor.update();
+    nowMs = 63000; assert(sensor.update());
+    assert(sensor.isSessionMeasurementReady());
 }
 """)
             executable = path / "test_temperature"
