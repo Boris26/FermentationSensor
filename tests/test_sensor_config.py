@@ -95,6 +95,18 @@ int main() {
     flash.data[headerSize + offsetof(SensorConfig, logLevel)] = 0;
     candidate.logLevel = LogLevel::INFO;
     assert(store.load(loaded, found) && loaded == candidate);
+
+    flash.data[headerSize + offsetof(SensorConfig, logLevel)] = 1;
+    SensorConfigService migrated(store, target);
+    assert(migrated.begin() && migrated.get().logLevel == LogLevel::DEBUG);
+    candidate = migrated.get();
+    candidate.logLevel = LogLevel::WARN;
+    assert(migrated.update(candidate, error) == SensorConfigUpdateResult::CHANGED);
+    assert(target.applies == 2);
+
+    SensorConfigService restarted(store, target);
+    assert(restarted.begin() && restarted.get() == candidate);
+    assert(!Log::enabled(LogLevel::INFO) && Log::enabled(LogLevel::WARN));
 }
 '''
         with tempfile.TemporaryDirectory() as name:

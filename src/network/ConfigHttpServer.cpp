@@ -22,7 +22,17 @@ bool readLogLevel(BoundedJson::Value value, LogLevel& level)
     return value.copyString(name, sizeof(name)) && parseLogLevel(name, level);
 }
 
-bool parseConfig(const String& json, SensorConfig& config, String& error)
+// Keep the parsing buffers out of the request handler's stack frame so
+// they are released before the NVS write or HTTP response.
+[[gnu::noinline]] bool parseLogLevelRequest(const String& json, LogLevel& level)
+{
+    BoundedJson::Document document;
+    return document.parse(json.c_str(), json.length(), MAX_BODY) &&
+        document.root().isObject() && document.tokenCount() == 3 &&
+        readLogLevel(document.root().member("level"), level);
+}
+
+[[gnu::noinline]] bool parseConfig(const String& json, SensorConfig& config, String& error)
 {
     BoundedJson::Document document;
 #define BAD(msg) do { error = msg; return false; } while (0)
@@ -88,7 +98,7 @@ bool parseConfig(const String& json, SensorConfig& config, String& error)
 #undef BAD
 }
 
-bool parseDeviceName(const String& json, String& name)
+[[gnu::noinline]] bool parseDeviceName(const String& json, String& name)
 {
     BoundedJson::Document document;
     if (!document.parse(json.c_str(), json.length(), MAX_BODY) || !document.root().isObject()) return false;
@@ -337,11 +347,8 @@ void ConfigHttpServer::processRequest()
             respond(200,"application/json","{\"success\":true,\"changed\":true}");
         }
     } else if (request == "PUT /api/log-level") {
-        BoundedJson::Document document;
         SensorConfig candidate = _config.get();
-        if (!document.parse(_body.c_str(), _body.length(), MAX_BODY) ||
-            !document.root().isObject() || document.tokenCount() != 3 ||
-            !readLogLevel(document.root().member("level"), candidate.logLevel)) {
+        if (!parseLogLevelRequest(_body, candidate.logLevel)) {
             respond(400, "application/json", "{\"success\":false,\"error\":\"level must be DEBUG, INFO, WARN or ERROR\"}");
         } else {
             const char* error = nullptr;

@@ -9,7 +9,7 @@ body{font:15px system-ui;margin:auto;max-width:760px;padding:16px;background:#f4
 <fieldset><legend>Zentrales Logging</legend><label>Remote Logging aktiv<input type="checkbox" id="remoteLoggingEnabled"></label><label>VictoriaLogs URL<input type="text" id="remoteLoggingUrl" maxlength="191"></label><label>Mindest-Log-Level<select id="logLevel" disabled><option>ERROR</option><option>WARN</option><option selected>INFO</option><option>DEBUG</option></select></label><button type="button" id="saveLogLevel" disabled>Log-Level übernehmen</button><span id="logLevelStatus" role="status"></span></fieldset>
 <fieldset><legend>Druckmessung</legend><div id="pressure"></div></fieldset><fieldset><legend>Aggregation</legend><label>Fensterdauer (ms)<input type="number" id="windowMs"></label></fieldset><fieldset><legend>Temperatur</legend><label>Änderungsschwelle (°C)<input type="number" step="any" id="sendDeltaC"></label></fieldset>
 <fieldset><legend>Lokale Heizregelung (Shadow)</legend><label>Hysterese (K)<input type="number" step="0.1" id="temperatureHysteresisC"></label><label>Mindest-Einschaltzeit (s)<input type="number" id="minimumHeatingOnTimeSeconds"></label><label>Mindest-Ausschaltzeit (s)<input type="number" id="minimumHeatingOffTimeSeconds"></label><label>Max. Messwertalter (ms)<input type="number" id="temperatureMeasurementMaxAgeMs"></label><label>Max. Steuerzustandsalter (ms)<input type="number" id="temperatureControlStateMaxAgeMs"></label><small>Simulierte Heizanforderung. Keine reale Heizungsansteuerung.</small></fieldset>
-<button>Speichern</button><button type="button" id="reload">Werte neu laden</button><button type="button" id="defaults">Defaults anzeigen/zurücksetzen</button></form><div id="saveStatus"></div><script>
+<button id="saveConfig" disabled>Speichern</button><button type="button" id="reload">Werte neu laden</button><button type="button" id="defaults">Defaults anzeigen/zurücksetzen</button></form><div id="saveStatus"></div><script>
 const fields={sampleIntervalMs:'Sampling Intervall (ms)',calibrationMs:'Kalibrierungsdauer (ms)',minTriggerDeltaPa:'Mindest-Trigger (Pa)',noiseFactor:'Noise Factor',releaseFactor:'Release Factor',minDurationMs:'Min. Bubble-Dauer (ms)',maxDurationMs:'Max. Bubble-Dauer (ms)',refractoryMs:'Refractory (ms)',baselineTrackingAlpha:'Baseline Tracking Alpha'};for(const [id,n] of Object.entries(fields))pressure.insertAdjacentHTML('beforeend',`<label>${n}<input type="number" step="any" id="${id}"></label>`);
 const defaults={version:1,diagnostics:{events:true,rawPressure:false},remoteLogging:{enabled:true,url:'http://192.168.178.72:9428/insert/jsonline'},pressure:{sampleIntervalMs:100,calibrationMs:300000,minTriggerDeltaPa:.5,noiseFactor:5,releaseFactor:.4,minDurationMs:100,maxDurationMs:3000,refractoryMs:500,baselineTrackingAlpha:.001},aggregation:{windowMs:60000},temperature:{sendDeltaC:1,temperatureHysteresisC:.5,minimumHeatingOnTimeSeconds:30,minimumHeatingOffTimeSeconds:30,temperatureMeasurementMaxAgeMs:180000,temperatureControlStateMaxAgeMs:60000}};
 function fill(c){events.checked=c.diagnostics.events;rawPressure.checked=c.diagnostics.rawPressure;remoteLoggingEnabled.checked=c.remoteLogging.enabled;remoteLoggingUrl.value=c.remoteLogging.url;for(const k in fields)document.getElementById(k).value=c.pressure[k];windowMs.value=c.aggregation.windowMs;sendDeltaC.value=c.temperature.sendDeltaC;temperatureHysteresisC.value=c.temperature.temperatureHysteresisC;minimumHeatingOnTimeSeconds.value=c.temperature.minimumHeatingOnTimeSeconds;minimumHeatingOffTimeSeconds.value=c.temperature.minimumHeatingOffTimeSeconds;temperatureMeasurementMaxAgeMs.value=c.temperature.temperatureMeasurementMaxAgeMs;temperatureControlStateMaxAgeMs.value=c.temperature.temperatureControlStateMaxAgeMs}function payload(){let p={};for(const k in fields)p[k]=Number(document.getElementById(k).value);return{version:1,diagnostics:{events:events.checked,rawPressure:rawPressure.checked},remoteLoggingEnabled:remoteLoggingEnabled.checked,remoteLoggingUrl:remoteLoggingUrl.value,pressure:p,aggregation:{windowMs:Number(windowMs.value)},temperature:{sendDeltaC:Number(sendDeltaC.value),temperatureHysteresisC:Number(temperatureHysteresisC.value),minimumHeatingOnTimeSeconds:Number(minimumHeatingOnTimeSeconds.value),minimumHeatingOffTimeSeconds:Number(minimumHeatingOffTimeSeconds.value),temperatureMeasurementMaxAgeMs:Number(temperatureMeasurementMaxAgeMs.value),temperatureControlStateMaxAgeMs:Number(temperatureControlStateMaxAgeMs.value)}}}
@@ -17,6 +17,58 @@ function health(el,good,text){el.textContent=text;el.className=good?'ok':'bad'}
 async function loadStatus(){try{let r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw Error(await r.text());let s=await r.json();measurementState.textContent=s.measurementState;firmwareVersion.textContent=s.firmwareVersion||'–';buildIdentity.textContent=s.build?s.build.commit+' (dirty: '+s.build.dirty+')':'unbekannt';buildFramework.textContent=s.build?'Arduino '+s.build.arduino+' / ESP-IDF '+s.build.idf+' / '+s.build.framework:'unbekannt';health(backendState,s.gateway.connected&&s.gateway.registered,s.gateway.registered?'verbunden / registriert':s.gateway.connected?'verbunden / nicht registriert':'getrennt');assignedBeerId.textContent=s.gateway.beerId||'–';wifiState.textContent=s.wifi.rssi+' dBm';
 ambientSensorId.textContent=s.temperature.ambientId||'nicht konfiguriert';beerSensorId.textContent=s.temperature.beerId||'nicht konfiguriert';health(ambientConnected,!!s.temperature.ambientConnected,s.temperature.ambientConnected?'zuletzt bestätigt':'nicht bestätigt');health(beerConnected,!!s.temperature.beerConnected,s.temperature.beerConnected?'zuletzt bestätigt':'nicht bestätigt');ambientLast.textContent=s.temperature.ambientMeasurementValid?`${s.temperature.ambientC.toFixed(2)} °C (gültig)`:'ungültig / kein Wert';beerLast.textContent=s.temperature.beerMeasurementValid?`${s.temperature.beerC.toFixed(2)} °C (gültig)`:'ungültig / kein Wert';const diagnostic=h=>h?`${h.assignmentError||h.lastError||'OK'} · Fehlerfolge ${h.consecutiveFailures} / gesamt ${h.totalFailures} · letzter Fehler ${h.historicalLastError||"keiner"} (${h.lastFailureMs} ms) · letzter Versuch ${h.lastAttemptMs} ms · letzter Erfolg ${h.lastSuccessMs} ms seit Start`:'–';ambientDiagnostic.textContent=diagnostic(s.temperature.ambientHealth);beerDiagnostic.textContent=diagnostic(s.temperature.beerHealth);temperatureConversion.textContent=s.temperature.conversionInProgress?'läuft':'inaktiv';detectedDeviceCount.textContent=String(s.temperature.detectedDeviceCount);detectedDevices.textContent=s.temperature.devices.map(d=>`${d.address} [${d.role}]`).join(', ')||'keine';lastBusScan.textContent=s.temperature.lastBusScanMs?s.temperature.lastBusScanMs+' ms seit Start':'–';let tempWaiting=!s.temperature.attempted;health(temperatureState,tempWaiting||s.temperature.ready,tempWaiting?'wartet auf Messung':s.temperature.ready?'OK':'FEHLER');let pressureWaiting=s.pressure.available&&!s.pressure.attempted;health(pressureState,pressureWaiting||s.pressure.ready,pressureWaiting?'wartet auf Messung':s.pressure.ready?'OK':s.pressure.error||'FEHLER');pressureValue.textContent=s.pressure.ready?s.pressure.pa.toFixed(2)+' Pa':'–';if(s.errors.length){errors.className='bad';errors.textContent='Fehler: '+s.errors.join(' · ')}else{errors.className='ok';errors.textContent='Keine Sensorfehler erkannt.'}statusUpdated.textContent='Stand: '+new Date().toLocaleTimeString()}catch(e){errors.className='bad';errors.textContent='Status konnte nicht geladen werden: '+e.message}}
 async function temperatureAction(path,confirmText){if(confirmText&&!confirm(confirmText))return;saveStatus.textContent='Sensoraktion wird ausgeführt…';try{let r=await fetch(path,{method:'POST'}),t=await r.text();if(!r.ok)throw Error(t);saveStatus.textContent='Sensoraktion erfolgreich.';await loadStatus()}catch(e){saveStatus.textContent='Fehler: '+e.message}}
-async function load(){try{let c=await(await fetch('/api/config',{cache:'no-store'})).json();fill(c);logLevel.value=c.remoteLogging.level;logLevel.disabled=saveLogLevel.disabled=false;let d=await(await fetch('/api/device')).json();deviceId.textContent=d.deviceId;deviceName.value=d.deviceName;ip.textContent=location.hostname;await loadStatus()}catch(e){saveStatus.textContent='Fehler: '+e}}saveLogLevel.onclick=async()=>{logLevel.disabled=saveLogLevel.disabled=true;logLevelStatus.textContent='Speichere…';try{const r=await fetch('/api/log-level',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({level:logLevel.value})});if(!r.ok)throw Error((await r.json()).error);logLevelStatus.textContent='Aktiv: '+logLevel.value}catch(e){logLevelStatus.textContent='Fehler: '+e.message}finally{logLevel.disabled=saveLogLevel.disabled=false}};
-reload.onclick=load;statusReload.onclick=loadStatus;temperatureScan.onclick=()=>temperatureAction('/api/temperature/scan');temperatureReset.onclick=()=>temperatureAction('/api/temperature/reset','Gespeicherte Sensorzuordnungen wirklich löschen und neu lernen?');defaults.onclick=()=>fill(defaults);form.onsubmit=async e=>{e.preventDefault();saveStatus.textContent='Speichere…';try{let r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload())});let t=await r.text();if(!r.ok)throw Error(t);let n=await fetch('/api/device/name',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:deviceName.value})});let u=await n.text();if(!n.ok)throw Error(u);saveStatus.textContent='Erfolgreich gespeichert.'}catch(e){saveStatus.textContent='Fehler: '+e.message}};load();setInterval(loadStatus,5000);
+let savedLogLevel;
+function setConfigBusy(busy){
+    reload.disabled=busy;
+    saveConfig.disabled=logLevel.disabled=saveLogLevel.disabled=busy||!savedLogLevel;
+}
+function showActiveLogLevel(level){
+    savedLogLevel=level;
+    logLevelStatus.textContent='Aktiv: '+level;
+}
+async function load(){
+    setConfigBusy(true);
+    try{
+        const r=await fetch('/api/config',{cache:'no-store'});
+        if(!r.ok)throw Error(await r.text());
+        const c=await r.json();
+        fill(c);
+        logLevel.value=c.remoteLogging.level;
+        showActiveLogLevel(c.remoteLogging.level);
+        const d=await(await fetch('/api/device')).json();
+        deviceId.textContent=d.deviceId;deviceName.value=d.deviceName;ip.textContent=location.hostname;
+        await loadStatus();
+    }catch(e){saveStatus.textContent='Fehler: '+e.message}
+    finally{setConfigBusy(false)}
+}
+saveLogLevel.onclick=async()=>{
+    const level=logLevel.value;
+    setConfigBusy(true);
+    logLevelStatus.textContent='Speichere…';
+    try{
+        const r=await fetch('/api/log-level',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({level})});
+        if(!r.ok)throw Error((await r.json()).error);
+        showActiveLogLevel(level);
+    }catch(e){logLevelStatus.textContent='Fehler: '+e.message}
+    finally{setConfigBusy(false)}
+};
+reload.onclick=load;statusReload.onclick=loadStatus;temperatureScan.onclick=()=>temperatureAction('/api/temperature/scan');temperatureReset.onclick=()=>temperatureAction('/api/temperature/reset','Gespeicherte Sensorzuordnungen wirklich löschen und neu lernen?');defaults.onclick=()=>fill(defaults);
+form.onsubmit=async e=>{
+    e.preventDefault();
+    if(saveConfig.disabled)return;
+    const config=payload();
+    if(logLevel.value!==savedLogLevel)config.logLevel=logLevel.value;
+    setConfigBusy(true);
+    saveStatus.textContent='Speichere…';
+    try{
+        const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(config)});
+        if(!r.ok)throw Error(await r.text());
+        if(config.logLevel)showActiveLogLevel(config.logLevel);
+        const n=await fetch('/api/device/name',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:deviceName.value})});
+        if(!n.ok)throw Error(await n.text());
+        saveStatus.textContent='Erfolgreich gespeichert.';
+    }catch(e){saveStatus.textContent='Fehler: '+e.message}
+    finally{setConfigBusy(false)}
+};
+load();setInterval(loadStatus,5000);
 </script></body></html>)HTML";
