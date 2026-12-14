@@ -3,12 +3,17 @@
 // Self-contained page: deliberately no CDN, fonts, analytics, or framework.
 static const char CONFIG_PAGE[] = R"HTML(<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>FermentationSensor</title><style>
 body{font:15px system-ui;margin:auto;max-width:760px;padding:16px;background:#f4f6f5;color:#183029}fieldset{border:0;background:white;margin:12px 0;padding:16px;border-radius:8px}label{display:grid;grid-template-columns:1fr 12em;gap:8px;margin:8px}input{padding:7px}button{padding:10px;margin:5px}small{color:#a33}.statusgrid{display:grid;grid-template-columns:11em 1fr;gap:7px 12px}.sensorgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px;margin:12px 0}.sensorgrid section{border-top:1px solid #dce5e0}.sensorgrid .statusgrid{grid-template-columns:minmax(8em,1fr) minmax(0,1.18fr);overflow-wrap:anywhere}.statusgrid code{overflow-wrap:anywhere}.ok{color:#176b42;font-weight:600}.bad{color:#a33;font-weight:600}.muted{color:#66736e}#errors{margin-top:12px;padding:10px;border-radius:6px;background:#f4f6f5}#errors.bad{background:#fff1f1}#saveStatus{padding:10px}@media(max-width:540px){label{grid-template-columns:1fr}.statusgrid{grid-template-columns:1fr}}
+.sensor-heading{display:flex;align-items:center;gap:8px}
+.sensor-indicator{flex:none;width:10px;height:10px;border-radius:50%;background:#9ca3af}
+.sensor-indicator--ready{background:#16a34a}
+.sensor-indicator--warning{background:#f59e0b}
+.sensor-indicator--offline{background:#dc2626}
 </style></head><body><h1>FermentationSensor</h1><fieldset><legend>Gerät</legend><label>Name<input id="deviceName" maxlength="63"></label><p>UUID: <code id="deviceId"></code></p><p>Firmwareversion: <code id="firmwareVersion"></code></p><p>Build: <code id="buildIdentity"></code></p><p>Framework: <code id="buildFramework"></code></p><p>IP-Adresse: <code id="ip"></code></p></fieldset>
 <fieldset><legend>Live-Status</legend>
 <div class="statusgrid"><span>Messung</span><strong id="measurementState">–</strong><span>Backend</span><strong id="backendState">–</strong><span>Bier-Zuordnung</span><code id="assignedBeerId">–</code><span>WLAN</span><span id="wifiState">–</span><span>Drucksensor (I²C 0x00)</span><strong id="pressureState">–</strong><span>Druck</span><span id="pressureValue">–</span></div>
 <div class="sensorgrid">
-<section><h3>Außen (AMBIENT)</h3><div id="ambientHealth" class="statusgrid"></div></section>
-<section><h3>Bier (BEER)</h3><div id="beerHealth" class="statusgrid"></div></section>
+<section><h3 class="sensor-heading"><span id="ambientIndicator" class="sensor-indicator" role="img" title="Sensorstatus wird geladen" aria-label="Sensorstatus wird geladen"></span>Außen (AMBIENT)</h3><div id="ambientHealth" class="statusgrid"></div></section>
+<section><h3 class="sensor-heading"><span id="beerIndicator" class="sensor-indicator" role="img" title="Sensorstatus wird geladen" aria-label="Sensorstatus wird geladen"></span>Bier (BEER)</h3><div id="beerHealth" class="statusgrid"></div></section>
 </div>
 <div class="statusgrid"><span>Konvertierung</span><span id="temperatureConversion">–</span><span>ROMs im Scan-Cache</span><code id="detectedDevices">–</code><span>Letzter Bus-Scan</span><span id="lastBusScan">–</span></div>
 <div id="errors" role="status" hidden></div><button type="button" id="statusReload">Status aktualisieren</button><button type="button" id="temperatureScan">Sensoren erneut suchen</button><button type="button" id="temperatureReset">Sensorzuordnungen zurücksetzen</button><small id="statusUpdated"></small></fieldset>
@@ -25,14 +30,34 @@ const connectionLabels={UNKNOWN:'Unbekannt',NOT_CONFIGURED:'Nicht konfiguriert',
 const measurementLabels={UNKNOWN:'Unbekannt',VALID:'Gültig',CONVERSION_ERROR:'Konvertierungsfehler',READ_ERROR:'Lesefehler',CRC_ERROR:'CRC-Fehler',INVALID_VALUE:'Ungültiger Wert',STALE:'Veraltet'};
 function sinceBoot(ms){return ms==null?'–':ms+' ms seit Start'}
 function degrees(c){return c==null?'–':c.toFixed(2)+' °C'}
-function renderTemperature(container,id,state){
+function renderTemperature(container,indicator,id,state){
+    const measurement=measurementLabels[state.measurementState];
     let connection=connectionLabels[state.connectionState];
     if(state.reachabilityEvidence==='CONFIRMED')connection+=' (bestätigt)';
     if(state.reachabilityEvidence==='CACHED')connection+=' (letzte Bestätigung im Cache)';
+    let indicatorClass='sensor-indicator';
+    let description=state.connectionState==='UNKNOWN'?'Erreichbarkeit unbekannt':connection;
+    if(state.connectionState==='DISCONNECTED'){
+        indicatorClass+=' sensor-indicator--offline';
+    }else if(state.connectionState==='CONNECTED'){
+        if(state.measurementState==='UNKNOWN'){
+            description+=' · Erste Messung steht aus';
+        }else if(state.measurementState==='VALID'){
+            indicatorClass+=' sensor-indicator--ready';
+            description+=' · Messwert gültig und aktuell';
+        }else{
+            indicatorClass+=' sensor-indicator--warning';
+            description+=' · '+measurement;
+            if(state.lastError)description+=' ('+state.lastError+')';
+        }
+    }
+    indicator.className=indicatorClass;
+    indicator.title=description;
+    indicator.setAttribute('aria-label',description);
     const rows=[
         ['Gespeicherte ROM',id||'–'],
         ['Erreichbarkeit',connection],
-        ['Messwertstatus',measurementLabels[state.measurementState]],
+        ['Messwertstatus',measurement],
         ['Aktueller Messwert',degrees(state.currentC)],
         ['Letzter gültiger Messwert',degrees(state.lastValidC)],
         ['Alter des letzten gültigen Werts',state.measurementAgeMs==null?'–':(state.measurementAgeMs/1000).toFixed(1)+' s'],
@@ -61,8 +86,8 @@ async function loadStatus(){
         health(backendState,s.gateway.connected&&s.gateway.registered,s.gateway.registered?'verbunden / registriert':s.gateway.connected?'verbunden / nicht registriert':'getrennt');
         assignedBeerId.textContent=s.gateway.beerId||'–';
         wifiState.textContent=s.wifi.rssi+' dBm';
-        renderTemperature(ambientHealth,t.ambientId,t.ambientHealth);
-        renderTemperature(beerHealth,t.beerId,t.beerHealth);
+        renderTemperature(ambientHealth,ambientIndicator,t.ambientId,t.ambientHealth);
+        renderTemperature(beerHealth,beerIndicator,t.beerId,t.beerHealth);
         temperatureConversion.textContent=t.conversionInProgress?'läuft':'inaktiv';
         detectedDevices.textContent=t.devices.map(d=>d.address+' ['+d.role+']').join(', ')||'–';
         lastBusScan.textContent=t.busScanState==='UNKNOWN'?'–':sinceBoot(t.lastBusScanMs)+(t.busScanState==='HISTORICAL'?' (veraltet)':'');
