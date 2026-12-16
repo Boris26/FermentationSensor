@@ -38,7 +38,7 @@ constexpr uint8_t SESSION_LED_PIN = 3;
 
 
 // Temperature
-constexpr unsigned long TEMPERATURE_INTERVAL_MS = 60000;
+constexpr unsigned long TEMPERATURE_INTERVAL_MS = SensorConfig::DEFAULT_TEMPERATURE_SAMPLE_INTERVAL_SECONDS * 1000U;
 constexpr float TEMPERATURE_SEND_DELTA_C = SensorConfig::DEFAULT_TEMPERATURE_SEND_DELTA_C;
 
 

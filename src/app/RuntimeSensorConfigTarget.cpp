@@ -24,4 +24,11 @@ void RuntimeSensorConfigTarget::applySensorConfig(const SensorConfig& config)
     _temperatureTransmissionPolicy.setSendDeltaC(config.temperatureSendDeltaC);
     _temperatureController.applyConfig(config);
     _temperatureSensor.setMeasurementMaxAgeMs(config.temperatureMeasurementMaxAgeMs);
+    applyTemperatureIntervals(config);
+}
+
+void RuntimeSensorConfigTarget::applyTemperatureIntervals(const SensorConfig& config)
+{
+    _temperatureSensor.setMeasurementIntervalMs(config.temperatureSampleIntervalSeconds * 1000U);
+    _temperatureTransmissionPolicy.setSupportIntervalMs(config.temperatureSupportIntervalMinutes * 60000U);
 }

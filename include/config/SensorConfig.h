@@ -5,7 +5,7 @@
 #include "config/LogLevel.h"
 
 struct SensorConfig {
-    static constexpr uint16_t VERSION = 3;
+    static constexpr uint16_t VERSION = 4;
     static constexpr bool DEFAULT_EVENT_DIAGNOSTICS = true;
     static constexpr bool DEFAULT_RAW_PRESSURE_DIAGNOSTICS = false;
     static constexpr bool DEFAULT_REMOTE_LOGGING_ENABLED = true;
@@ -23,6 +23,10 @@ struct SensorConfig {
     static constexpr float DEFAULT_BASELINE_TRACKING_ALPHA = 0.001f;
     static constexpr uint32_t DEFAULT_ACTIVITY_WINDOW_MS = 60000;
     static constexpr float DEFAULT_TEMPERATURE_SEND_DELTA_C = 1.0f;
+    static constexpr uint32_t DEFAULT_TEMPERATURE_SAMPLE_INTERVAL_SECONDS = 30;
+    static constexpr uint32_t MAX_TEMPERATURE_SAMPLE_INTERVAL_SECONDS = 3600;
+    static constexpr uint32_t DEFAULT_TEMPERATURE_SUPPORT_INTERVAL_MINUTES = 300;
+    static constexpr uint32_t MAX_TEMPERATURE_SUPPORT_INTERVAL_MINUTES = 10080;
     static constexpr float DEFAULT_TEMPERATURE_HYSTERESIS_C = 0.50f;
     static constexpr uint32_t DEFAULT_MINIMUM_HEATING_ON_TIME_SECONDS = 30;
     static constexpr uint32_t DEFAULT_MINIMUM_HEATING_OFF_TIME_SECONDS = 30;
@@ -49,6 +53,8 @@ struct SensorConfig {
     uint32_t minimumHeatingOffTimeSeconds;
     uint32_t temperatureMeasurementMaxAgeMs;
     uint32_t temperatureControlStateMaxAgeMs;
+    uint32_t temperatureSampleIntervalSeconds;
+    uint32_t temperatureSupportIntervalMinutes;
 
     static SensorConfig defaults();
     bool validate(const char*& error) const;

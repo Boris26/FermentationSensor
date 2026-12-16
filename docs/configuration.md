@@ -57,15 +57,19 @@ sensor_config_v1
 Der Record enthält:
 
 - Magic `SCFG`,
-- Config-Version `3`,
+- Config-Version `4`,
 - Record-Größe,
 - sämtliche Werte aus `SensorConfig`.
 
 Ein Write wird anschließend vollständig aus dem Flash zurückgelesen und bytegleich
 verifiziert. Erst danach wird die neue Konfiguration zur Laufzeit aktiviert.
-Identische Konfigurationen erzeugen keinen erneuten Flash-Write. Für Version 1
-und 2 wird die frühere Option „Erweitertes Logging“ auf `DEBUG` (aktiv) oder
-`INFO` (inaktiv) abgebildet.
+Identische Konfigurationen erzeugen keinen erneuten Flash-Write. Beim ersten
+Laden eines gültigen Records aus Version 1, 2 oder 3 übernimmt die Firmware die
+vorhandenen Einstellungen und ergänzt die Temperaturintervalle mit 30 Sekunden
+und 300 Minuten. Sie schreibt und verifiziert den migrierten Record einmalig.
+Schlägt der Write fehl, bleiben die gelesenen Werte für den laufenden Start
+verfügbar. Für Version 1 und 2 wird die frühere Option „Erweitertes Logging“
+weiterhin auf `DEBUG` (aktiv) oder `INFO` (inaktiv) abgebildet.
 
 Fehlt der Record oder ist er ungültig, verwendet der Sensor die sicheren Defaults.
 Die maßgebliche Implementierung befindet sich in:
@@ -90,6 +94,8 @@ Die maßgebliche Implementierung befindet sich in:
 | Druck | `refractoryMs` | `500 ms` | `0 … 60000 ms` | Sperrzeit nach einem Event |
 | Druck | `baselineTrackingAlpha` | `0.001` | `0 < Wert < 1` | Geschwindigkeit der langsamen Baseline-Nachführung für die Bubble-Erkennung |
 | Aggregation | `windowMs` | `60000 ms` | `1 … 3600000 ms` | Länge eines technischen Aktivitätsfensters |
+| Temperatur | `sampleIntervalSeconds` | `30 s` | `5 … 3600 s` | Gemeinsames Messintervall für Bier und Umgebung |
+| Temperatur | `supportIntervalMinutes` | `300 min` | `1 … 10080 min` | Wartezeit bis zur nächsten Übertragung eines gültigen, unveränderten Temperaturpaars |
 | Temperatur | `sendDeltaC` | `1.0 °C` | `> 0 … 50 °C` | Temperaturänderung, ab der erneut übertragen wird |
 
 Alle Fließkommazahlen müssen endlich sein. `NaN` und `Inf` werden abgelehnt.
@@ -354,6 +360,24 @@ mitgelieferte tatsächliche Fensterdauer berücksichtigen.
 
 ## Temperatur
 
+### `sampleIntervalSeconds` und `supportIntervalMinutes`
+
+Der Temperatursensor startet den gemeinsamen Messzyklus für Bier und Umgebung
+alle 30 Sekunden, sofern kein anderes Messintervall gespeichert ist. Für die
+Sensordiagnose berücksichtigen Messwertalter und Erreichbarkeitsbestätigung
+dieses Intervall. Der Shadow-Regler prüft sein separat konfiguriertes maximales
+Messwertalter weiterhin.
+
+Ein unverändertes gültiges Temperaturpaar wird nach Ablauf des
+Stützwertintervalls beim nächsten regulären Messzyklus mit eigener Sequenznummer
+in die Outbox übernommen. Die Frist beginnt mit dem letzten erfolgreichen
+Einreihen eines regulären Temperaturwerts. Abrufmessungen und
+Transportwiederholungen setzen diese Frist nicht zurück.
+
+Beide Felder sind über die HTML-Konfiguration und `/api/config` einstellbar.
+Bei älteren HTTP-Clients behält der Sensor beim Speichern den aktuellen Wert
+eines ausgelassenen Intervallfelds.
+
 ### `sendDeltaC`
 
 Bestimmt, wie stark sich mindestens eine Temperatur ändern muss, bevor erneut eine
@@ -407,6 +431,8 @@ unabhängig von dieser Schwelle übertragen werden.
     "windowMs": 60000
   },
   "temperature": {
+    "sampleIntervalSeconds": 30,
+    "supportIntervalMinutes": 300,
     "sendDeltaC": 1.0
   }
 }
@@ -438,6 +464,8 @@ Der Endpoint erwartet immer den vollständigen Parametersatz:
     "windowMs": 60000
   },
   "temperature": {
+    "sampleIntervalSeconds": 30,
+    "supportIntervalMinutes": 300,
     "sendDeltaC": 1.0
   }
 }

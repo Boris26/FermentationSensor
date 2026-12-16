@@ -17,6 +17,8 @@ class String {
 public:
     String()=default;
     String(const char* text):value(text) {}
+    String(uint32_t number):value(std::to_string(number)) {}
+    String(float number, int):value(std::to_string(number)) {}
     size_t length() const { return value.size(); }
     bool isEmpty() const { return value.empty(); }
     const char* c_str() const { return value.c_str(); }
@@ -48,6 +50,7 @@ PREFIX = r'''
 unsigned long nowMs=100;
 SerialStub Serial;
 constexpr size_t MAX_BODY=2048;
+String jsonEscape(const String& input);
 class ServerClient {
 public:
     bool _measurementProtocolV2=false, _hasMeasurementRejection=false;
@@ -102,6 +105,15 @@ int main(int argc,char** argv) {
         if(!accepted) assert(config==original);
         else assert(config.sampleIntervalMs==100 && config.temperatureControlStateMaxAgeMs==60000);
         std::cout<<(accepted ? "valid" : "invalid");
+    } else if(mode=="http-temperature-config") {
+        SensorConfig config=SensorConfig::defaults();
+        config.temperatureSampleIntervalSeconds=45;
+        config.temperatureSupportIntervalMinutes=480;
+        String error;
+        if(!parseConfig(String(input.c_str()),config,error)) {
+            assert(config.temperatureSampleIntervalSeconds==45 && config.temperatureSupportIntervalMinutes==480);
+            std::cout<<"invalid";
+        } else std::cout<<configJson(config).c_str();
     } else if(mode=="http-name") {
         String name="unchanged";
         bool accepted=parseDeviceName(String(input.c_str()),name);
@@ -272,7 +284,7 @@ class JsonProtocolTests(unittest.TestCase):
             section(server, "void ServerClient::queueMeasurementAssignment(", "bool ServerClient::takeMeasurementAssignment("),
             section(server, "void ServerClient::handleMessage(", "bool ServerClient::sendMeasurement("),
             section(server, "bool ServerClient::takeTemperatureControlState(", "void ServerClient::clearTemperatureControlState("),
-            section(http, "bool readLogLevel(", "String configJson("),
+            section(http, "bool readLogLevel(", "const char* measurementStateName("),
             section(http, "String jsonEscape(const String& input)\n{", "\n}\n\nConfigHttpServer::ConfigHttpServer"),
         ])
         source = directory / "protocol.cpp"
@@ -385,6 +397,25 @@ class JsonProtocolTests(unittest.TestCase):
         for bad in (text[:-1], text+'garbage', text.replace('true','trueXYZ',1),
                     text[:-1]+',"version":1}',text+' '*(2049-len(text))):
             self.assertEqual(self.run_mode("http-config",bad),"invalid")
+
+    def test_optional_temperature_intervals_round_trip_through_http(self):
+        payload = valid_config()
+        temperature = json.loads(self.run_mode("http-temperature-config", json.dumps(payload)))["temperature"]
+        self.assertEqual((temperature["sampleIntervalSeconds"], temperature["supportIntervalMinutes"]), (45, 480))
+        for seconds, minutes in ((5, 1), (30, 300), (3600, 10080)):
+            payload["temperature"].update(sampleIntervalSeconds=seconds, supportIntervalMinutes=minutes)
+            temperature = json.loads(self.run_mode("http-temperature-config", json.dumps(payload)))["temperature"]
+            self.assertEqual((temperature["sampleIntervalSeconds"], temperature["supportIntervalMinutes"]), (seconds, minutes))
+            self.assertEqual(temperature["sendDeltaC"], 1.0)
+
+    def test_temperature_intervals_reject_invalid_types_and_ranges_atomically(self):
+        for field, outside in (("sampleIntervalSeconds", (0, 4, 3601)), ("supportIntervalMinutes", (0, 10081))):
+            for value in (*outside, -1, 4294967296, None, True, "30", 30.5):
+                with self.subTest(field=field, value=value):
+                    payload = valid_config()
+                    payload["temperature"].update(sampleIntervalSeconds=60, supportIntervalMinutes=180)
+                    payload["temperature"][field] = value
+                    self.assertEqual(self.run_mode("http-temperature-config", json.dumps(payload)), "invalid")
 
     def test_protected_keys_are_decoded_keys_not_value_substrings(self):
         payload=valid_config(); payload['extra']={'ssid':'secret'}

@@ -91,6 +91,12 @@ bool readLogLevel(BoundedJson::Value value, LogLevel& level)
         !temperature.member("temperatureMeasurementMaxAgeMs").unsignedInteger(candidate.temperatureMeasurementMaxAgeMs) ||
         !temperature.member("temperatureControlStateMaxAgeMs").unsignedInteger(candidate.temperatureControlStateMaxAgeMs))
         BAD("temperature control integer field missing or invalid");
+    const auto sampleInterval = temperature.member("sampleIntervalSeconds");
+    const auto supportInterval = temperature.member("supportIntervalMinutes");
+    if (sampleInterval.exists() && !sampleInterval.unsignedInteger(candidate.temperatureSampleIntervalSeconds))
+        BAD("temperature sampleIntervalSeconds must be an unsigned integer");
+    if (supportInterval.exists() && !supportInterval.unsignedInteger(candidate.temperatureSupportIntervalMinutes))
+        BAD("temperature supportIntervalMinutes must be an unsigned integer");
     const char* validation = nullptr;
     if (!candidate.validate(validation)) BAD(validation);
     config = candidate;
@@ -119,6 +125,8 @@ String configJson(const SensorConfig& c)
     s += ",\"minDurationMs\":" + String(c.minDurationMs) + ",\"maxDurationMs\":" + String(c.maxDurationMs) + ",\"refractoryMs\":" + String(c.refractoryMs);
     s += ",\"baselineTrackingAlpha\":" + String(c.baselineTrackingAlpha,6) + "},\"aggregation\":{\"windowMs\":" + String(c.bubbleActivityWindowMs);
     s += "},\"temperature\":{\"sendDeltaC\":" + String(c.temperatureSendDeltaC,6);
+    s += ",\"sampleIntervalSeconds\":" + String(c.temperatureSampleIntervalSeconds);
+    s += ",\"supportIntervalMinutes\":" + String(c.temperatureSupportIntervalMinutes);
     s += ",\"temperatureHysteresisC\":" + String(c.temperatureHysteresisC,6);
     s += ",\"minimumHeatingOnTimeSeconds\":" + String(c.minimumHeatingOnTimeSeconds);
     s += ",\"minimumHeatingOffTimeSeconds\":" + String(c.minimumHeatingOffTimeSeconds);

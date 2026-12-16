@@ -111,11 +111,11 @@ int main() {
     assert(!sensor.completedMeasurement().beer.valid);
     assert(!sensor.isBeerLastMeasurementValid());
 
-    nowMs = 59900;
+    nowMs = 29900;
     assert(!sensor.update(true)); // Too close to the automatic deadline.
     assert(!sensor.isConversionInProgress());
     wire::devices[1].failConvert = false;
-    nowMs = 60000;
+    nowMs = 30000;
     assert(!sensor.update(false));
     assert(sensor.isConversionInProgress());
     assert(!sensor.isOnDemandConversion());
@@ -124,13 +124,13 @@ int main() {
     // A session start during a conversion discards the old cycle and waits
     // for both addressed transactions before the fresh session cycle starts.
     const uint32_t previous = sensor.completedMeasurement().sequence;
-    nowMs = 60100;
+    nowMs = 30100;
     sensor.requestImmediateMeasurement();
     assert(!sensor.update(true));
     assert(wire::conversions == 7);
-    nowMs = 60750;
+    nowMs = 30750;
     assert(!sensor.update(true));
-    nowMs = 61500;
+    nowMs = 31500;
     assert(!sensor.update(true));
     assert(!sensor.isConversionInProgress());
     assert(sensor.completedMeasurement().sequence == previous);

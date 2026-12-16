@@ -164,7 +164,7 @@ int main(int argc, char** argv) {
     }
     finish(sensor);
     if (scenario == "interval") {
-        for (auto time : {1501UL, 2000UL, 58399UL, 58400UL, 59999UL}) {
+        for (auto time : {1501UL, 2000UL, 28399UL, 28400UL, 29999UL}) {
             nowMs = time; idle(sensor); idle(sensor);
         }
         nowMs = TEMPERATURE_INTERVAL_MS;
@@ -172,42 +172,42 @@ int main(int argc, char** argv) {
         assert(!sensor.update() && conversions == 2);
         finish(sensor);
         idle(sensor);
-        nowMs = 119999; idle(sensor);
-        nowMs = 120000; start(sensor, false, false);
+        nowMs = 59999; idle(sensor);
+        nowMs = 60000; start(sensor, false, false);
     } else if (scenario == "immediate") {
         nowMs = 2000;
         sensor.requestImmediateMeasurement();
         start(sensor, true, false);
         finish(sensor);
         idle(sensor);
-        nowMs = 61999; idle(sensor);
-        nowMs = 62000; start(sensor, false, false);
+        nowMs = 31999; idle(sensor);
+        nowMs = 32000; start(sensor, false, false);
     } else if (scenario == "demand-between") {
         nowMs = 10000; start(sensor, true, true);
         finish(sensor);
         idle(sensor);
-        nowMs = 59999; idle(sensor);
-        nowMs = 60000; start(sensor, false, false);
+        nowMs = 29999; idle(sensor);
+        nowMs = 30000; start(sensor, false, false);
         finish(sensor);
         idle(sensor);
-        nowMs = 120000; start(sensor, false, false);
+        nowMs = 60000; start(sensor, false, false);
     } else if (scenario == "demand-due" || scenario == "demand-guard") {
         if (scenario == "demand-guard") {
-            nowMs = 58401; idle(sensor, true);
-            nowMs = 59999; idle(sensor, true);
+            nowMs = 28401; idle(sensor, true);
+            nowMs = 29999; idle(sensor, true);
         }
-        nowMs = 60000; start(sensor, true, false);
+        nowMs = 30000; start(sensor, true, false);
         finish(sensor, true);
         start(sensor, true, true); // caller keeps its request pending until its own conversion starts
         finish(sensor);
         idle(sensor);
-        nowMs = 119999; idle(sensor);
-        nowMs = 120000; start(sensor, true, false);
-    } else if (scenario == "guard-boundary") {
-        nowMs = 58400; start(sensor, true, true); // exactly 1600 ms left
-        finish(sensor);
-        nowMs = 59950; idle(sensor, true);
+        nowMs = 59999; idle(sensor);
         nowMs = 60000; start(sensor, true, false);
+    } else if (scenario == "guard-boundary") {
+        nowMs = 28400; start(sensor, true, true); // exactly 1600 ms left
+        finish(sensor);
+        nowMs = 29950; idle(sensor, true);
+        nowMs = 30000; start(sensor, true, false);
     } else if (scenario == "pending-during-demand" || scenario == "immediate-during-demand") {
         nowMs = 10000; start(sensor, true, true);
         nowMs = 10300;
@@ -257,13 +257,13 @@ int main(int argc, char** argv) {
         nowMs = 5600; idle(sensor);
         nowMs = 6000; start(sensor, true, true); finish(sensor);
         assert(session.isPaused());
-        nowMs = 64000; start(sensor, false, false); finish(sensor);
+        nowMs = 34000; start(sensor, false, false); finish(sensor);
         session.handleButtonPress(); assert(session.isRunning());
-        nowMs = 66000; sensor.requestImmediateMeasurement();
+        nowMs = 36000; sensor.requestImmediateMeasurement();
         start(sensor, false, false); finish(sensor);
         session.stop(); assert(session.getState() == MeasurementState::IDLE);
-        nowMs = 68000; idle(sensor);
-        nowMs = 126000; start(sensor, false, false);
+        nowMs = 38000; idle(sensor);
+        nowMs = 66000; start(sensor, false, false);
     } else if (scenario == "rollover") {
         idle(sensor); // completion crossed ULONG_MAX
         nowMs = firstStart + TEMPERATURE_INTERVAL_MS - 1601;
@@ -272,12 +272,25 @@ int main(int argc, char** argv) {
         nowMs = firstStart + TEMPERATURE_INTERVAL_MS; start(sensor, true, false);
         finish(sensor);
         idle(sensor);
+    } else if (scenario == "long-interval") {
+        sensor.setMeasurementIntervalMs(600000);
+        sensor.setMeasurementMaxAgeMs(2000);
+        nowMs = 599999;
+        idle(sensor);
+        assert(sensor.isBeerLastMeasurementValid() && sensor.isAmbientLastMeasurementValid());
+        assert(sensor.isBeerSensorConnected() && sensor.isAmbientSensorConnected());
+        assert(sensor.isBusScanFresh());
+        nowMs = 600000;
+        start(sensor, true, false);
+        assert(sensor.isBeerLastMeasurementValid() && sensor.isAmbientLastMeasurementValid());
+        finish(sensor, true);
+        assert(sensor.isLastMeasurementValid());
     } else if (scenario == "late-update") {
         nowMs = 300000; start(sensor, true, false);
         finish(sensor);
         idle(sensor); // no catch-up burst for the missed intervals
-        nowMs = 359999; idle(sensor);
-        nowMs = 360000; start(sensor, false, false);
+        nowMs = 329999; idle(sensor);
+        nowMs = 330000; start(sensor, false, false);
     } else assert(false);
 }
 '''
@@ -318,7 +331,7 @@ for scenario in (
     "interval", "immediate", "demand-between", "demand-due", "demand-guard",
     "guard-boundary", "pending-during-automatic", "pending-during-demand",
     "immediate-during-automatic", "immediate-during-demand", "scan-reset",
-    "session-transitions", "rollover", "late-update",
+    "session-transitions", "rollover", "long-interval", "late-update",
 ):
     add_scenario(scenario)
 
