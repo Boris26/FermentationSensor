@@ -85,7 +85,10 @@ class TemperatureTransmissionPolicyTests(unittest.TestCase):
         subprocess.run([str(self.executable)], check=True)
 
     def test_only_successful_enqueue_updates_policy(self):
-        send = MAIN.index("if (equivalentReconnectSnapshot || _transport.bufferTemperature(")
+        dedup = MAIN.index("if (equivalentReconnectSnapshot)")
+        send = MAIN.index("if (_transport.bufferTemperature(", dedup)
+        self.assertIn("_temperaturePolicy.clearCurrentMeasurementRequest();", MAIN[dedup:send])
+        self.assertNotIn("recordQueuedMeasurement", MAIN[dedup:send])
         record = MAIN.index(
             "_temperaturePolicy.recordQueuedMeasurement(", send
         )

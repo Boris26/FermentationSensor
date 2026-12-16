@@ -28,9 +28,7 @@ bool TemperatureTransmissionPolicy::shouldSend(
 {
     if (
         !_hasQueuedMeasurement ||
-        // Reserve one normal 60 s acquisition cycle plus 5 s loop jitter so a
-        // sample just before the deadline cannot defer the heartbeat to minute 6.
-        _currentMeasurementRequested || nowMs - _lastQueuedAtMs >= 235000U
+        _currentMeasurementRequested || isSupportValueDue(nowMs)
     ) {
         return true;
     }
@@ -46,6 +44,11 @@ bool TemperatureTransmissionPolicy::shouldSend(
         ) >= _sendDeltaC;
 }
 
+
+bool TemperatureTransmissionPolicy::isSupportValueDue(uint32_t nowMs) const
+{
+    return _hasQueuedMeasurement && nowMs - _lastQueuedAtMs >= _supportIntervalMs;
+}
 
 void TemperatureTransmissionPolicy::recordQueuedMeasurement(
     float beerTemperature,

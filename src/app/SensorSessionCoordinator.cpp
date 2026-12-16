@@ -89,20 +89,22 @@ void SensorSessionCoordinator::queueTemperatureIfEligible(
 
     const bool forceInitialMeasurement = _initialMeasurementPending;
     if (forceInitialMeasurement && !_temperatureSensor.isSessionMeasurementReady()) return;
+    const uint32_t nowMs = millis();
     if (!forceInitialMeasurement && !_temperaturePolicy.shouldSend(
-            measurement.beer.celsius,
-            measurement.ambient.celsius,
-            static_cast<uint32_t>(millis())
+            measurement.beer.celsius, measurement.ambient.celsius, nowMs
         )) return;
 
     const float beer = measurement.beer.celsius;
     const float ambient = measurement.ambient.celsius;
     const bool equivalentReconnectSnapshot = !forceInitialMeasurement &&
         _temperaturePolicy.isCurrentMeasurementRequested() &&
+        !_temperaturePolicy.isSupportValueDue(nowMs) &&
         _transport.lastTemperatureIsEquivalent(beer, ambient);
-    if (equivalentReconnectSnapshot || _transport.bufferTemperature(
-        beer, ambient, static_cast<uint32_t>(millis()), forceInitialMeasurement
-    )) {
+    if (equivalentReconnectSnapshot) {
+        _temperaturePolicy.clearCurrentMeasurementRequest();
+        return;
+    }
+    if (_transport.bufferTemperature(beer, ambient, nowMs, forceInitialMeasurement)) {
         _temperaturePolicy.recordQueuedMeasurement(beer, ambient, static_cast<uint32_t>(millis()));
         if (forceInitialMeasurement) _temperatureSensor.acknowledgeSessionMeasurement();
         _initialMeasurementPending = false;

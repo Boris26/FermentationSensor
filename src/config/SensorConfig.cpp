@@ -30,6 +30,8 @@ SensorConfig SensorConfig::defaults()
     c.minimumHeatingOffTimeSeconds = DEFAULT_MINIMUM_HEATING_OFF_TIME_SECONDS;
     c.temperatureMeasurementMaxAgeMs = DEFAULT_TEMPERATURE_MEASUREMENT_MAX_AGE_MS;
     c.temperatureControlStateMaxAgeMs = DEFAULT_TEMPERATURE_CONTROL_STATE_MAX_AGE_MS;
+    c.temperatureSampleIntervalSeconds = DEFAULT_TEMPERATURE_SAMPLE_INTERVAL_SECONDS;
+    c.temperatureSupportIntervalMinutes = DEFAULT_TEMPERATURE_SUPPORT_INTERVAL_MINUTES;
     return c;
 }
 
@@ -56,6 +58,10 @@ bool SensorConfig::validate(const char*& error) const
     REQUIRE(minimumHeatingOffTimeSeconds <= 86400, "minimumHeatingOffTimeSeconds must be 0..86400");
     REQUIRE(temperatureMeasurementMaxAgeMs >= 1000 && temperatureMeasurementMaxAgeMs <= 3600000, "temperatureMeasurementMaxAgeMs must be 1000..3600000");
     REQUIRE(temperatureControlStateMaxAgeMs >= 1000 && temperatureControlStateMaxAgeMs <= 3600000, "temperatureControlStateMaxAgeMs must be 1000..3600000");
+    REQUIRE(temperatureSampleIntervalSeconds >= 5 &&
+        temperatureSampleIntervalSeconds <= MAX_TEMPERATURE_SAMPLE_INTERVAL_SECONDS, "temperature sampleIntervalSeconds must be 5..3600");
+    REQUIRE(temperatureSupportIntervalMinutes >= 1 &&
+        temperatureSupportIntervalMinutes <= MAX_TEMPERATURE_SUPPORT_INTERVAL_MINUTES, "temperature supportIntervalMinutes must be 1..10080");
 #undef REQUIRE
     error = nullptr;
     return true;
@@ -79,5 +85,7 @@ bool SensorConfig::operator==(const SensorConfig& other) const
         minimumHeatingOnTimeSeconds == other.minimumHeatingOnTimeSeconds &&
         minimumHeatingOffTimeSeconds == other.minimumHeatingOffTimeSeconds &&
         temperatureMeasurementMaxAgeMs == other.temperatureMeasurementMaxAgeMs &&
-        temperatureControlStateMaxAgeMs == other.temperatureControlStateMaxAgeMs;
+        temperatureControlStateMaxAgeMs == other.temperatureControlStateMaxAgeMs &&
+        temperatureSampleIntervalSeconds == other.temperatureSampleIntervalSeconds &&
+        temperatureSupportIntervalMinutes == other.temperatureSupportIntervalMinutes;
 }

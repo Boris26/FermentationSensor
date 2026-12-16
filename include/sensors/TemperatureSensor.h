@@ -32,6 +32,7 @@ public:
     bool resetSensorAssignments();
     bool isConversionInProgress() const;
     bool areAllSensorsConnected() const;
+    void setMeasurementIntervalMs(uint32_t intervalMs) { _measurementIntervalMs = intervalMs; }
     void setMeasurementMaxAgeMs(uint32_t maxAgeMs) { _measurementMaxAgeMs = maxAgeMs; }
 
     float getBeerTemperature() const;
@@ -78,6 +79,9 @@ private:
     void expireHealth(uint32_t now);
     TemperatureSensorSnapshot snapshot(uint8_t role) const;
     bool measurementExpired(const TemperatureSensorSnapshot& health, uint32_t now) const;
+    bool connectionExpired(const TemperatureSensorSnapshot& health, uint32_t now) const;
+    uint32_t reachabilityMaxAgeMs() const;
+    uint32_t measurementMaxAgeMs() const;
 
     OneWire _oneWire;
     static constexpr uint8_t MAX_DISCOVERED = 8;
@@ -120,5 +124,6 @@ private:
     uint32_t _lastBusScanMs = 0;
     bool _hasBusScan = false;
     bool _busScanExpired = false;
+    uint32_t _measurementIntervalMs = SensorConfig::DEFAULT_TEMPERATURE_SAMPLE_INTERVAL_SECONDS * 1000U;
     uint32_t _measurementMaxAgeMs = SensorConfig::DEFAULT_TEMPERATURE_MEASUREMENT_MAX_AGE_MS;
 };

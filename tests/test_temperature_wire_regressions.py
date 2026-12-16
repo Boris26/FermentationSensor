@@ -180,8 +180,8 @@ void physicalDisconnect(TemperatureSensor& sensor, uint8_t role)
 void staleSnapshots(TemperatureSensor& sensor)
 {
     const auto reading=sensor.getBeerSnapshot().lastValid;
-    sensor.setMeasurementMaxAgeMs(10000);
-    nowMs=reading.atMs+10000;
+    sensor.setMeasurementMaxAgeMs(40000);
+    nowMs=reading.atMs+40000;
     assert(sensor.getBeerSnapshot().measurement==TemperatureMeasurementState::VALID);
     ++nowMs;
     auto beer=sensor.getBeerSnapshot();
@@ -193,7 +193,7 @@ void staleSnapshots(TemperatureSensor& sensor)
     sensor.update();
     assert(logCount(LogLevel::WARN,"TEMPERATURE_MEASUREMENT_STALE role=BEER")==1);
 
-    nowMs=reading.atMs+125001;
+    nowMs=reading.atMs+65001;
     const auto operations=wire::operations;
     beer=sensor.getBeerSnapshot();
     assert(beer.connection==SensorConnectionState::UNKNOWN && beer.hasConfirmedReachability);
@@ -215,7 +215,7 @@ void staleCycle(TemperatureSensor& sensor)
     assert(std::string(sensor.completedMeasurement().ambient.error)=="TEMPERATURE_MEASUREMENT_STALE");
     assert(sensor.completedMeasurement().beer.valid);
     assert(sensor.getAmbientSnapshot().lastValid.valid);
-    assert(!sensor.getAmbientSnapshot().hasCurrentMeasurement());
+    assert(sensor.getAmbientSnapshot().hasCurrentMeasurement());
 }
 
 void heatingReasons(TemperatureSensor& sensor)

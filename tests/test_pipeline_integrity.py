@@ -14,16 +14,20 @@ void advance(PressureSensor& sensor, unsigned long end) {
 int main(int argc, char** argv) {
     assert(argc==2); std::string mode=argv[1];
     Log::output().sink=[](void*,LogLevel,const char*,const char* text) { Serial.println(text); };
-    if(mode=="heartbeat") {
+    if(mode=="support-value") {
         TemperatureTransmissionPolicy policy(1);
         policy.recordQueuedMeasurement(20,18,0);
-        for(uint32_t t : {60001U,119999U,180002U}) assert(!policy.shouldSend(20,18,t));
-        assert(policy.shouldSend(20,18,239999)); // jitter must not push this to minute 6
-        policy.recordQueuedMeasurement(20,18,239999);
-        assert(!policy.shouldSend(20,18,300001));
-        assert(policy.shouldSend(20,18,479998));
-        policy.recordQueuedMeasurement(20,18,UINT32_MAX-100000U);
-        assert(policy.shouldSend(20,18,140000U));
+        assert(!policy.shouldSend(20,18,17999999));
+        assert(policy.shouldSend(20,18,18000000));
+        policy.recordQueuedMeasurement(20,18,18000000);
+        assert(!policy.shouldSend(20,18,18000001));
+
+        policy.setSupportIntervalMs(120000);
+        const uint32_t start=UINT32_MAX-50000U;
+        policy.recordQueuedMeasurement(20,18,start);
+        assert(!policy.shouldSend(20,18,start+119999U));
+        assert(policy.shouldSend(20,18,start+120000U));
+        assert(policy.shouldSend(20,18,start+120001U)); // failed enqueue keeps it due
         return 0;
     }
     if(mode=="pulse-boundaries") {
@@ -185,6 +189,6 @@ class PipelineIntegrityTests(unittest.TestCase):
         subprocess.run([str(self.executable),name],check=True,timeout=5)
 
 
-for _scenario in ("heartbeat","pulse-boundaries","segment-retention","boot-recovery","empty-calibration",
+for _scenario in ("support-value","pulse-boundaries","segment-retention","boot-recovery","empty-calibration",
                   "repeated-resume","window-validation","same-beer-new-revision","bounded-wire","terminal-reject","replay-ack"):
     setattr(PipelineIntegrityTests,"test_"+_scenario.replace("-","_"),lambda self,name=_scenario:self.run_scenario(name))

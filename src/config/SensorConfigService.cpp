@@ -26,7 +26,14 @@ SensorConfigUpdateResult SensorConfigService::update(const SensorConfig& config,
     _config = config;
     Log::setMinimum(_config.logLevel);
     previous.logLevel = _config.logLevel;
+    const bool intervalsChanged =
+        previous.temperatureSampleIntervalSeconds != _config.temperatureSampleIntervalSeconds ||
+        previous.temperatureSupportIntervalMinutes != _config.temperatureSupportIntervalMinutes;
+    previous.temperatureSampleIntervalSeconds = _config.temperatureSampleIntervalSeconds;
+    previous.temperatureSupportIntervalMinutes = _config.temperatureSupportIntervalMinutes;
     if (previous != _config) _target.applySensorConfig(_config);
+    // Updating only the intervals must not reset pressure calibration/windows.
+    else if (intervalsChanged) _target.applyTemperatureIntervals(_config);
     LOG(INFO, "Configuration", "SENSOR_CONFIG_SAVED log_level=%s", logLevelName(_config.logLevel));
     return SensorConfigUpdateResult::CHANGED;
 }

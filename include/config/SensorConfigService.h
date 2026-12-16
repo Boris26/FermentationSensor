@@ -6,6 +6,7 @@
 class SensorConfigTarget {
 public:
     virtual ~SensorConfigTarget() = default;
+    virtual void applyTemperatureIntervals(const SensorConfig& config) = 0;
     virtual void applySensorConfig(const SensorConfig& config) = 0;
 };
 

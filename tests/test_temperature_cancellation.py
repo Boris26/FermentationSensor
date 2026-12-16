@@ -175,6 +175,8 @@ struct Fixture {
 };
 int main(int argc,char** argv) {
     assert(argc==2); std::string scenario=argv[1]; Fixture f;
+    // Retain the timing in the existing cancellation scenarios.
+    f.temperature.setMeasurementIntervalMs(60000);
     const uint32_t base=scenario=="rollover" ? UINT32_MAX-2000 : 0;
     if(scenario=="boot-health-survives") {
         f.coordinator.begin(); ++f.server.stops; f.update(); f.update();
@@ -203,6 +205,26 @@ int main(int argc,char** argv) {
         assert(!f.server.sent[0].entry.startsNewSegment); // result in RUNNING
         f.update(); f.finish();
         assert(f.outbox.size()==1 && f.outbox.front().startsNewSegment);
+        return 0;
+    }
+    if(scenario=="support-after-reconnect") {
+        f.temperature.setMeasurementIntervalMs(30000);
+        f.policy.setSupportIntervalMs(60000);
+        f.initial(2000); // First pair enters the outbox at 3500 ms.
+        const uint32_t first = f.outbox.front().sequence;
+        f.policy.requestCurrentMeasurement();
+        f.at(32000); f.finish();
+        assert(f.outbox.size()==1 && !f.policy.isCurrentMeasurementRequested());
+        // A due support value must still enter the outbox even when an
+        // equivalent reconnect snapshot is pending.
+        f.policy.requestCurrentMeasurement();
+        f.at(62000); f.finish();
+        assert(f.outbox.size()==2 && f.outbox.back().sequence!=first);
+        assert(f.outbox.back().payload.temperature.beerTemperature==20);
+        assert(f.outbox.back().payload.temperature.ambientTemperature==17);
+        assert(!f.outbox.back().startsNewSegment);
+        f.at(92000); f.finish();
+        assert(f.outbox.size()==2); // The successful support enqueue reset the timer.
         return 0;
     }
     if(scenario=="constant-resume-first-pair") {
@@ -413,7 +435,7 @@ for scenario in (
     'initial-during-demand', 'pending-demand-during-initial',
     'partial-before-recovery', 'expired-request-new-id',
     'request-captured-context', 'request-socket-generation', 'request-keeps-session-marker',
-    'constant-resume-first-pair',
+    'constant-resume-first-pair', 'support-after-reconnect',
 ):
     add_scenario(scenario)
 

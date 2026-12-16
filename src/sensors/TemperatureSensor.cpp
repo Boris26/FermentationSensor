@@ -11,18 +11,12 @@ constexpr uint32_t BUSY_CHECK_WINDOW_MS = 100;
 constexpr uint8_t MAX_BUSY_CHECKS = 4;
 constexpr uint32_t CONVERSION_GUARD_MS = 2 * CONVERSION_MS + 100;
 constexpr uint32_t REACHABILITY_CHECK_INTERVAL_MS = 5000;
-constexpr uint32_t REACHABILITY_MAX_AGE_MS = 2 * TEMPERATURE_INTERVAL_MS + REACHABILITY_CHECK_INTERVAL_MS;
+constexpr uint32_t MISSING_ASSIGNMENT_SCAN_INTERVAL_MS = 60000;
 constexpr uint8_t FAILURES_BEFORE_PROBE = 2;
 constexpr uint8_t PROBE_FAILURES_BEFORE_DISCONNECT = 2;
 constexpr const char* STALE_ERROR = "TEMPERATURE_MEASUREMENT_STALE";
 
 const char* roleName(uint8_t role) { return role == 0 ? "AMBIENT" : "BEER"; }
-
-bool connectionExpired(const TemperatureSensorSnapshot& health, uint32_t now)
-{
-    return health.connection == SensorConnectionState::CONNECTED &&
-        now - health.lastConfirmedReachabilityMs > REACHABILITY_MAX_AGE_MS;
-}
 
 void incrementFailure(uint32_t& counter)
 {
@@ -214,8 +208,8 @@ bool TemperatureSensor::update(bool onDemandRequested)
         if (probeReachability(now)) return false;
         const uint32_t elapsed = now - _lastMeasurementMs;
         const bool automatic = _sessionMeasurementState == SessionMeasurementState::START_PENDING ||
-            _immediateMeasurementRequested || elapsed >= TEMPERATURE_INTERVAL_MS;
-        if (!automatic && (!onDemandRequested || TEMPERATURE_INTERVAL_MS - elapsed < CONVERSION_GUARD_MS)) return false;
+            _immediateMeasurementRequested || elapsed >= _measurementIntervalMs;
+        if (!automatic && (!onDemandRequested || _measurementIntervalMs - elapsed < CONVERSION_GUARD_MS)) return false;
         _conversionOnDemand = !automatic;
         _conversionSessionMeasurement = automatic && _sessionMeasurementState != SessionMeasurementState::NONE;
         if (_conversionSessionMeasurement || _sessionMeasurementState == SessionMeasurementState::READY)
@@ -370,14 +364,33 @@ bool TemperatureSensor::finishCycle()
     return valid;
 }
 
+uint32_t TemperatureSensor::measurementMaxAgeMs() const
+{
+    // Allow a full acquisition interval plus the two conversions and bus/loop
+    // handling. The shadow controller separately enforces its configured limit.
+    const uint32_t minimumAgeMs = _measurementIntervalMs + CONVERSION_GUARD_MS + REACHABILITY_CHECK_INTERVAL_MS;
+    return _measurementMaxAgeMs < minimumAgeMs ? minimumAgeMs : _measurementMaxAgeMs;
+}
+
+uint32_t TemperatureSensor::reachabilityMaxAgeMs() const
+{
+    return 2U * _measurementIntervalMs + REACHABILITY_CHECK_INTERVAL_MS;
+}
+
+bool TemperatureSensor::connectionExpired(const TemperatureSensorSnapshot& health, uint32_t now) const
+{
+    return health.connection == SensorConnectionState::CONNECTED &&
+        now - health.lastConfirmedReachabilityMs > reachabilityMaxAgeMs();
+}
+
 bool TemperatureSensor::measurementExpired(const TemperatureSensorSnapshot& health, uint32_t now) const
 {
-    return health.hasCurrentMeasurement() && now - health.lastValid.atMs > _measurementMaxAgeMs;
+    return health.hasCurrentMeasurement() && now - health.lastValid.atMs > measurementMaxAgeMs();
 }
 
 void TemperatureSensor::expireHealth(uint32_t now)
 {
-    if (_hasBusScan && now - _lastBusScanMs > REACHABILITY_MAX_AGE_MS) _busScanExpired = true;
+    if (_hasBusScan && now - _lastBusScanMs > reachabilityMaxAgeMs()) _busScanExpired = true;
     for (uint8_t role = 0; role < 2; ++role) {
         auto& health = _health[role];
         if (connectionExpired(health, now)) {
@@ -426,7 +439,7 @@ void TemperatureSensor::refresh()
     if (!_assignmentsReadable) loadAssignments();
     const bool missingAssignment = (!_health[0].configured && !_health[0].assignmentError) ||
         (!_health[1].configured && !_health[1].assignmentError);
-    if (missingAssignment && (!_hasBusScan || uint32_t(millis() - _lastBusScanMs) >= TEMPERATURE_INTERVAL_MS))
+    if (missingAssignment && (!_hasBusScan || uint32_t(millis() - _lastBusScanMs) >= MISSING_ASSIGNMENT_SCAN_INTERVAL_MS))
         startDiscovery();
     _immediateMeasurementRequested = true;
 }
@@ -459,7 +472,7 @@ float TemperatureSensor::getBeerTemperature() const { return getBeerSnapshot().c
 float TemperatureSensor::getAmbientTemperature() const { return getAmbientSnapshot().currentTemperature(); }
 bool TemperatureSensor::isBusScanFresh() const
 {
-    return _hasBusScan && !_busScanExpired && uint32_t(millis() - _lastBusScanMs) <= REACHABILITY_MAX_AGE_MS;
+    return _hasBusScan && !_busScanExpired && uint32_t(millis() - _lastBusScanMs) <= reachabilityMaxAgeMs();
 }
 int TemperatureSensor::getDetectedDeviceCount() const { return _discoveredCount; }
 bool TemperatureSensor::getDetectedAddress(int index, DeviceAddress& address) const

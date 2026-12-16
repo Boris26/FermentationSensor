@@ -17,6 +17,7 @@ public:
         TemperatureSensor& temperatureSensor
     );
 
+    void applyTemperatureIntervals(const SensorConfig& config) override;
     void applySensorConfig(const SensorConfig& config) override;
 
 private:

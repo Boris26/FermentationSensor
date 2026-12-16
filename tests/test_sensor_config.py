@@ -18,12 +18,25 @@ class SensorConfigTests(unittest.TestCase):
 #include "config/SensorConfig.h"
 #include <cassert>
 #include <limits>
+#include <initializer_list>
 int main() {
  auto c=SensorConfig::defaults(); const char* e=nullptr;
  assert(c.eventDiagnosticsEnabled && !c.rawPressureDiagnosticsEnabled && c.validate(e));
  c.minDurationMs=4000; c.maxDurationMs=3000; assert(!c.validate(e));
  c=SensorConfig::defaults(); c.noiseFactor=std::numeric_limits<float>::quiet_NaN(); assert(!c.validate(e));
  c=SensorConfig::defaults(); c.releaseFactor=std::numeric_limits<float>::infinity(); assert(!c.validate(e));
+ c=SensorConfig::defaults();
+ assert(c.temperatureSampleIntervalSeconds==30 && c.temperatureSupportIntervalMinutes==300);
+ for (auto seconds : {0U, 4U, 3601U, UINT32_MAX}) {
+     c.temperatureSampleIntervalSeconds=seconds; assert(!c.validate(e));
+ }
+ c.temperatureSampleIntervalSeconds=5; assert(c.validate(e));
+ c.temperatureSampleIntervalSeconds=3600; assert(c.validate(e));
+ for (auto minutes : {0U, 10081U, UINT32_MAX}) {
+     c.temperatureSupportIntervalMinutes=minutes; assert(!c.validate(e));
+ }
+ c.temperatureSupportIntervalMinutes=1; assert(c.validate(e));
+ c.temperatureSupportIntervalMinutes=10080; assert(c.validate(e));
 }'''
         with tempfile.TemporaryDirectory() as d:
             p=Path(d); (p/'test.cpp').write_text(source)
@@ -63,6 +76,8 @@ public:
 #include <cstddef>
 struct Target : SensorConfigTarget {
     unsigned applies = 0;
+    unsigned intervalApplies = 0;
+    void applyTemperatureIntervals(const SensorConfig&) override { ++intervalApplies; }
     void applySensorConfig(const SensorConfig&) override { ++applies; }
 };
 int main() {
@@ -86,27 +101,103 @@ int main() {
     SensorConfig loaded;
     bool found;
     assert(store.load(loaded, found) && found && loaded == candidate);
-    // v2 uses the same offsets, with a boolean in the byte now used for the level.
-    constexpr size_t headerSize = sizeof(uint32_t) + 2 * sizeof(uint16_t);
-    const uint16_t oldVersion = 2;
-    std::memcpy(flash.data.data() + sizeof(uint32_t), &oldVersion, sizeof(oldVersion));
-    flash.data[headerSize + offsetof(SensorConfig, logLevel)] = 1;
-    assert(store.load(loaded, found) && loaded == candidate);
-    flash.data[headerSize + offsetof(SensorConfig, logLevel)] = 0;
-    candidate.logLevel = LogLevel::INFO;
-    assert(store.load(loaded, found) && loaded == candidate);
+    constexpr size_t headerSize = 8;
+    const auto setPreviousRecord = [&](const SensorConfig& old, uint16_t version) {
+        assert(store.saveAndVerify(old));
+        constexpr uint16_t oldConfigSize = 264;
+        flash.data.resize(headerSize + oldConfigSize);
+        std::memcpy(flash.data.data() + 4, &version, sizeof(version));
+        std::memcpy(flash.data.data() + 6, &oldConfigSize, sizeof(oldConfigSize));
+    };
+    // V2 uses a boolean in the byte now used for the log level.
+    for (unsigned extended : {0U, 1U}) {
+        setPreviousRecord(candidate, 2);
+        flash.data[headerSize + offsetof(SensorConfig, logLevel)] = extended;
+        SensorConfig expected = candidate;
+        expected.logLevel = extended ? LogLevel::DEBUG : LogLevel::INFO;
+        const unsigned before = flash.writes;
+        assert(store.load(loaded, found) && loaded == expected && flash.writes == before + 1);
+        assert(store.load(loaded, found) && loaded == expected && flash.writes == before + 1);
+    }
 
-    flash.data[headerSize + offsetof(SensorConfig, logLevel)] = 1;
+    SensorConfig old = SensorConfig::defaults();
+    old.eventDiagnosticsEnabled = false;
+    old.rawPressureDiagnosticsEnabled = true;
+    old.sampleIntervalMs = 777;
+    old.calibrationMs = 123456;
+    old.minTriggerDeltaPa = 0.75f;
+    old.noiseFactor = 6.25f;
+    old.releaseFactor = 0.33f;
+    old.minDurationMs = 150;
+    old.maxDurationMs = 2470;
+    old.refractoryMs = 625;
+    old.baselineTrackingAlpha = 0.02f;
+    old.bubbleActivityWindowMs = 71000;
+    old.temperatureSendDeltaC = 2.25f;
+    old.remoteLoggingEnabled = false;
+    old.logLevel = LogLevel::WARN;
+    std::strcpy(old.remoteLoggingUrl, "http://legacy/logger");
+    old.temperatureHysteresisC = 1.1f;
+    old.minimumHeatingOnTimeSeconds = 41;
+    old.minimumHeatingOffTimeSeconds = 42;
+    old.temperatureMeasurementMaxAgeMs = 95000;
+    old.temperatureControlStateMaxAgeMs = 72000;
+    setPreviousRecord(old, 3);
+
+    const unsigned beforeMigration = flash.writes;
+    const auto previousRecord = flash.data;
+    flash.writable = false;
+    assert(store.load(loaded, found) && loaded == old);
+    assert(flash.data == previousRecord && flash.writes == beforeMigration);
+    flash.writable = true;
     SensorConfigService migrated(store, target);
-    assert(migrated.begin() && migrated.get().logLevel == LogLevel::DEBUG);
-    candidate = migrated.get();
-    candidate.logLevel = LogLevel::WARN;
-    assert(migrated.update(candidate, error) == SensorConfigUpdateResult::CHANGED);
-    assert(target.applies == 2);
+    assert(migrated.begin() && target.applies == 2 && migrated.get() == old);
+    assert(flash.writes == beforeMigration + 1);
+    assert(flash.data.size() == headerSize + sizeof(SensorConfig));
+    uint16_t version;
+    std::memcpy(&version, flash.data.data() + 4, sizeof(version));
+    assert(version == 4);
 
+    candidate = migrated.get();
+    candidate.temperatureSampleIntervalSeconds = 90;
+    candidate.temperatureSupportIntervalMinutes = 180;
+    assert(migrated.update(candidate, error) == SensorConfigUpdateResult::CHANGED);
+    assert(target.applies == 2 && target.intervalApplies == 1);
+    const unsigned beforeRestart = flash.writes;
+    assert(migrated.update(candidate, error) == SensorConfigUpdateResult::UNCHANGED);
     SensorConfigService restarted(store, target);
-    assert(restarted.begin() && restarted.get() == candidate);
+    assert(restarted.begin() && restarted.get() == candidate && flash.writes == beforeRestart);
     assert(!Log::enabled(LogLevel::INFO) && Log::enabled(LogLevel::WARN));
+
+    struct V1Config {
+        bool eventDiagnosticsEnabled, rawPressureDiagnosticsEnabled;
+        uint32_t sampleIntervalMs, calibrationMs;
+        float minTriggerDeltaPa, noiseFactor, releaseFactor;
+        uint32_t minDurationMs, maxDurationMs, refractoryMs;
+        float baselineTrackingAlpha;
+        uint32_t bubbleActivityWindowMs;
+        float temperatureSendDeltaC;
+        bool remoteLoggingEnabled, extendedRemoteLogging;
+        char remoteLoggingUrl[192];
+    };
+    struct V1Record { uint32_t magic; uint16_t version, size; V1Config config; };
+    const V1Record v1 = {0x53434647UL, 1, sizeof(V1Config), {
+        false, true, 777, 123456, 0.75f, 6.25f, 0.33f, 150, 2470, 625, 0.02f,
+        71000, 2.25f, false, true, "http://legacy/logger"
+    }};
+    const auto* v1Bytes = reinterpret_cast<const unsigned char*>(&v1);
+    flash.data.assign(v1Bytes, v1Bytes + sizeof(v1));
+    SensorConfig expectedV1 = old;
+    const SensorConfig defaults = SensorConfig::defaults();
+    expectedV1.logLevel = LogLevel::DEBUG;
+    expectedV1.temperatureHysteresisC = defaults.temperatureHysteresisC;
+    expectedV1.minimumHeatingOnTimeSeconds = defaults.minimumHeatingOnTimeSeconds;
+    expectedV1.minimumHeatingOffTimeSeconds = defaults.minimumHeatingOffTimeSeconds;
+    expectedV1.temperatureMeasurementMaxAgeMs = defaults.temperatureMeasurementMaxAgeMs;
+    expectedV1.temperatureControlStateMaxAgeMs = defaults.temperatureControlStateMaxAgeMs;
+    const unsigned beforeV1 = flash.writes;
+    assert(store.load(loaded, found) && loaded == expectedV1 && flash.writes == beforeV1 + 1);
+    assert(store.load(loaded, found) && loaded == expectedV1 && flash.writes == beforeV1 + 1);
 
     // Records accepted by earlier firmware must not lose unrelated settings.
     candidate.sampleIntervalMs=777;
@@ -157,6 +248,13 @@ int main() {
         self.assertIn('409', HTTP)
         for field in ('deviceId','ssid','password','sequence','ackTimeout'):
             self.assertIn(f'"{field}"', HTTP)
+
+    def test_html_binds_both_interval_fields(self):
+        for field in ("temperatureSampleIntervalSeconds", "temperatureSupportIntervalMinutes"):
+            self.assertIn(f'id="{field}"', PAGE)
+        for key in ("sampleIntervalSeconds", "supportIntervalMinutes"):
+            self.assertIn(f"c.temperature.{key}", PAGE)
+            self.assertIn(f"{key}:Number(", PAGE)
 
     def test_api_never_serializes_wifi_secrets(self):
         section=HTTP[HTTP.index('String configJson'):HTTP.index('const char* measurementStateName')]
